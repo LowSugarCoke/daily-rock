@@ -14,11 +14,9 @@ When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the 
 
 Edit the right-hand column to match whatever vocabulary you actually use.
 
-## `ready-for-agent` excludes anything touching Rust/backend implementation
+## Backend tickets can be `ready-for-agent`
 
-`GEMINI.md`'s Rust/backend workflow is a practice environment: the AI only writes tests + a stub + hints, and the human writes the real implementation. An AFK agent that "eats" a `ready-for-agent` ticket and opens a mergeable PR would bypass that entirely for any ticket touching `backend/`.
+The Rust practice workflow was removed (see `docs/adr/0006-remove-rust-practice.md`), so an AI agent implements backend and frontend code end to end.
 
-So:
-- `ready-for-agent` is only for tickets an AI can fully implement end-to-end — pure frontend, infra/tooling, docs.
-- Any ticket that requires writing or changing Rust/backend code — including tickets that mix backend and frontend work in one issue — gets `ready-for-human` instead, even if it's otherwise fully specified.
-- Mixed tickets get split into backend/frontend sub-issues just-in-time (when work on them starts, not in advance) — see `docs/adr/0005-rust-practice-vs-afk-agent-ticket-routing.md`. Once split, the frontend sub-issue can carry `ready-for-agent`; the backend sub-issue stays `ready-for-human`.
+- `ready-for-agent`: any fully specified ticket, including ones that change Rust/backend code or mix backend and frontend work.
+- `ready-for-human`: only tickets that need something an agent can't do, such as a product decision, a sign-in, or a dashboard setting.

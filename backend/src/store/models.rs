@@ -14,16 +14,7 @@ pub struct Song {
     pub cover_color: String,
 }
 
-// TODO: Define your `Rating` struct here.
-// It needs to be serializable/deserializable, cloneable, and comparable.
-// Fields:
-// - id: String
-// - daily_selection_id: String
-// - rating: u8 (1 to 5)
-// - note: Option<String>
-// - timestamp: Option<String>
-//
-// Hint: C++ analogy for Option<T> is std::optional<T>. Use `pub` on fields.
+/// A score from 1 to 5, with an optional note, for one daily selection.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Rating {
     pub id: String,
