@@ -14,7 +14,7 @@ pub struct Song {
     pub cover_color: String,
 }
 
-/// A score from 1 to 5, with an optional note, for one daily selection.
+/// A rating from 1 to 5 stars, with an optional note, for one daily selection.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Rating {
     pub id: String,

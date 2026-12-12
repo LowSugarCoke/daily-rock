@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import styles from "./page.module.css";
 import type { HistoryItem } from "@/lib/types";
-import { useHistory } from "@/lib/history-client";
+import { useHistory, useRefreshOnMount } from "@/lib/history-context";
 import { formatDayMonth } from "@/lib/history-stats";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
@@ -15,6 +15,7 @@ import { HandwrittenText, NoteCard, RatingScale } from "@/components/Diary";
 export default function HistoryEntryPage() {
   const { ratingId } = useParams<{ ratingId: string }>();
   const { items, loading, error } = useHistory();
+  useRefreshOnMount();
 
   const item = items.find((i) => i.rating_id === ratingId) ?? null;
   const missing = !loading && !error && !item;

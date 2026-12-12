@@ -3,7 +3,19 @@ import { test, expect } from "@playwright/test";
 test.describe("Daily Rock Home Page", () => {
   test("successfully loads and renders the daily selection from the real backend integration", async ({
     page,
+    request,
   }) => {
+    // Which song is today's depends on what the database has already rated, so
+    // ask the API instead of hard-coding one.
+    const apiResponse = await request.get("/api/daily_selection");
+    expect(apiResponse.status()).toBe(200);
+    const expected: {
+      title: string;
+      artist: string;
+      era: string;
+      genre_tags: string[];
+    } = await apiResponse.json();
+
     // Navigate directly to the home page (No mocking! Real E2E integration with seeded backend SQLite)
     await page.goto("/");
 
@@ -11,17 +23,19 @@ test.describe("Daily Rock Home Page", () => {
     await expect(page).toHaveTitle("Daily Rock");
     await expect(page.locator("h1")).toHaveText("Daily Rock");
 
-    // Verify the daily selection song details are rendered (e.g. Johnny B. Goode from seed data)
+    // Verify the daily selection song details are rendered
     const songCard = page.locator("[class*='songCard']");
     await expect(songCard).toBeVisible();
 
-    await expect(songCard.locator("h2")).toHaveText("Johnny B. Goode");
+    await expect(songCard.locator("h2")).toHaveText(expected.title);
     await expect(songCard.locator("[class*='songArtist']")).toHaveText(
-      "Chuck Berry"
+      expected.artist
     );
-    await expect(songCard.locator("[class*='eraTag']")).toHaveText("1950s");
+    await expect(songCard.locator("[class*='eraTag']")).toHaveText(
+      expected.era
+    );
     await expect(songCard.locator("span[class*='genreTag']")).toHaveText(
-      "Rock 'n' Roll"
+      expected.genre_tags
     );
 
     // Verify rating form is visible
@@ -76,10 +90,8 @@ test.describe("Daily Rock Home Page", () => {
     await expect(page.locator("[class*='songCard']")).toBeVisible();
   });
 
-  test("renders 'No daily selection available' when API returns 404", async ({
-    page,
-  }) => {
-    // Intercept API call and mock a 404 Not Found response
+  test("renders 'All caught up' when API returns 404", async ({ page }) => {
+    // Intercept API call and mock a 404 Not Found response (every song rated)
     await page.route("**/api/daily_selection", async (route) => {
       await route.fulfill({
         status: 404,
@@ -90,15 +102,18 @@ test.describe("Daily Rock Home Page", () => {
 
     await page.goto("/");
 
-    // Verify warning UI state is correctly displayed
-    const warningBox = page.locator("[class*='statusBox'][class*='warning']");
-    await expect(warningBox).toBeVisible();
-    await expect(warningBox.locator("h3")).toHaveText(
-      "No daily selection available"
-    );
-    await expect(warningBox.locator("p")).toHaveText(
-      "There are no songs loaded in the database yet."
-    );
+    // Verify the caught-up UI state is correctly displayed
+    const caughtUp = page.locator("[class*='caughtUp']").first();
+    await expect(caughtUp).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "All caught up" })
+    ).toBeVisible();
+    await expect(
+      page.getByText("You've rated every song so far.")
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /history/i }).first()
+    ).toBeVisible();
   });
 
   test("renders 'Failed to load today's selection' when API returns 500", async ({
@@ -118,7 +133,7 @@ test.describe("Daily Rock Home Page", () => {
     // Verify error UI state is correctly displayed
     const errorBox = page.locator("[class*='statusBox'][class*='error']");
     await expect(errorBox).toBeVisible();
-    await expect(errorBox.locator("h3")).toHaveText(
+    await expect(errorBox.locator("h2")).toHaveText(
       "Failed to load today's selection"
     );
     await expect(errorBox.locator("p")).toHaveText("HTTP error! status: 500");

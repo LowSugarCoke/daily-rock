@@ -52,9 +52,7 @@ pub async fn load_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{HistoryItem, HistoryQuery, InMemorySongStore, Rating};
-    use std::future::Future;
-    use std::pin::Pin;
+    use crate::store::{FailingStore, InMemorySongStore, Rating, StoreOp};
 
     fn song(id: &str, era: &str) -> Song {
         Song {
@@ -159,59 +157,6 @@ mod tests {
         }
     }
 
-    /// A store whose catalog or ratings query fails, like D1 being down.
-    struct FailingStore {
-        catalog_fails: bool,
-    }
-
-    impl SongStore for FailingStore {
-        fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
-            Box::pin(async { None })
-        }
-
-        fn save_rating(
-            &self,
-            _rating: Rating,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn get_history(
-            &self,
-            _query: HistoryQuery,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-
-        fn get_catalog(
-            &self,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
-            let fails = self.catalog_fails;
-            Box::pin(async move {
-                if fails {
-                    Err(worker::Error::RustError("catalog query failed".to_string()))
-                } else {
-                    Ok(vec![song("1", "1950s")])
-                }
-            })
-        }
-
-        fn get_rated_ids(
-            &self,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
-            Box::pin(async { Err(worker::Error::RustError("ratings query failed".to_string())) })
-        }
-
-        fn update_rating(
-            &self,
-            _id: String,
-            _rating: Option<u8>,
-            _note: Option<String>,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Rating>>> + Send + '_>> {
-            Box::pin(async { Ok(None) })
-        }
-    }
-
     #[tokio::test]
     async fn test_load_progress_with_no_ratings() {
         let store = InMemorySongStore::new();
@@ -258,9 +203,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_load_progress_returns_catalog_error() {
-        let store = FailingStore {
-            catalog_fails: true,
-        };
+        let store = FailingStore::new().failing(StoreOp::GetCatalog, "catalog query failed");
 
         let error = load_progress(&store).await.unwrap_err();
 
@@ -269,9 +212,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_load_progress_returns_ratings_error() {
-        let store = FailingStore {
-            catalog_fails: false,
-        };
+        let store = FailingStore::new().failing(StoreOp::GetRatedIds, "ratings query failed");
 
         let error = load_progress(&store).await.unwrap_err();
 

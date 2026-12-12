@@ -100,7 +100,7 @@
 }
 
 .noteInput::placeholder {
-  color: color-mix(in oklab, var(--pen) 45%, var(--card));
+  color: color-mix(in oklab, var(--pen) 70%, var(--card));
 }
 
 .noteInput:focus-visible {
@@ -133,7 +133,7 @@
 }
 
 .handwritten.empty {
-  color: color-mix(in oklab, var(--pen) 45%, var(--card));
+  color: color-mix(in oklab, var(--pen) 70%, var(--card));
 }
 
 @media (max-width: 680px) {
