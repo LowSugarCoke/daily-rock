@@ -17,10 +17,10 @@ var CACHE_VERSION = CACHE_PREFIX + "v1";
 // they would pile up under the same CACHE_VERSION. Oldest are dropped first.
 var MAX_STATIC_ENTRIES = 120;
 
-// Warmed on install (best-effort) so the first offline launch has a shell.
-var PRECACHE_URLS = [
-  "/",
-  "/history",
+// Single source of truth for the app shell. Pages are served network-first on
+// navigation; assets are stale-while-revalidate. Both are precached on install.
+var SHELL_PAGES = ["/", "/history"];
+var SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icon-192.png",
   "/icon-512.png",
@@ -28,14 +28,12 @@ var PRECACHE_URLS = [
   "/favicon.ico",
 ];
 
-var PAGE_PATHS = ["/", "/history"];
-var ASSET_PATHS = [
-  "/manifest.webmanifest",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/apple-icon.png",
-  "/favicon.ico",
-];
+// A single History entry, /history/<ratingId>. Ids are unknown ahead of time,
+// so these are never precached; a page is only kept after it has been opened.
+var HISTORY_ENTRY_PATTERN = /^\/history\/[^/]+$/;
+
+// Warmed on install (best-effort) so the first offline launch has a shell.
+var PRECACHE_URLS = SHELL_PAGES.concat(SHELL_ASSETS);
 
 /**
  * Pure routing decision. Returns one of:
@@ -54,16 +52,14 @@ function getStrategy(input) {
   // Content-hashed by Next, so a cached copy can never be stale.
   if (path.indexOf("/_next/static/") === 0) return "cache-first";
 
-  if (ASSET_PATHS.indexOf(path) !== -1) return "stale-while-revalidate";
+  if (SHELL_ASSETS.indexOf(path) !== -1) return "stale-while-revalidate";
 
   // Only full-page navigations. RSC payload fetches (?_rsc=...) for client-side
   // transitions stay on the network so they can't collide with cached HTML.
   if (input.mode === "navigate") {
     var normalized = path.length > 1 ? path.replace(/\/+$/, "") : path;
-    if (PAGE_PATHS.indexOf(normalized) !== -1) return "network-first";
-    // /history/<ratingId>: ids are unknown ahead of time, so these are never
-    // precached; a page is only kept after it has been opened once.
-    if (/^\/history\/[^/]+$/.test(normalized)) return "network-first";
+    if (SHELL_PAGES.indexOf(normalized) !== -1) return "network-first";
+    if (HISTORY_ENTRY_PATTERN.test(normalized)) return "network-first";
   }
 
   return "network-only";
@@ -95,60 +91,90 @@ function trimStaticAssets(cache) {
   });
 }
 
+function isStaticAsset(request) {
+  return new URL(request.url).pathname.indexOf("/_next/static/") === 0;
+}
+
+// Resolves once the entry is stored; rejects if the cache write fails, so
+// callers must treat it as best-effort (see store). clone() has to run
+// synchronously, before the caller hands the original body to the page.
 function putInCache(request, response) {
   if (!isCacheable(response)) return Promise.resolve();
-  var copy = response.clone();
+  var copy;
+  try {
+    copy = response.clone();
+  } catch (error) {
+    return Promise.resolve();
+  }
   return caches.open(CACHE_VERSION).then(function (cache) {
     return cache.put(request, copy).then(function () {
-      return trimStaticAssets(cache);
+      // Only a new hashed asset can push the cache over the cap.
+      return isStaticAsset(request) ? trimStaticAssets(cache) : undefined;
     });
   });
 }
 
-function cacheFirst(request) {
-  return caches.open(CACHE_VERSION).then(function (cache) {
-    return cache.match(request).then(function (hit) {
-      if (hit) return hit;
-      return fetch(request).then(function (response) {
-        return putInCache(request, response).then(function () {
-          return response;
-        });
-      });
-    });
-  });
+// Best-effort and off the critical path: the caller returns the network
+// response immediately, and a failed write (QuotaExceeded, ...) is swallowed.
+function store(event, request, response) {
+  event.waitUntil(putInCache(request, response).catch(function () {}));
 }
 
-function networkFirst(request) {
-  return fetch(request)
-    .then(function (response) {
-      return putInCache(request, response).then(function () {
-        return response;
-      });
+// Cache lookups must never break a request, so a cache error counts as a miss.
+function lookup(request) {
+  return caches
+    .open(CACHE_VERSION)
+    .then(function (cache) {
+      return cache.match(request);
     })
-    .catch(function (error) {
-      return caches.open(CACHE_VERSION).then(function (cache) {
-        return cache.match(request).then(function (hit) {
-          if (hit) return hit;
-          throw error;
-        });
-      });
+    .catch(function () {
+      return undefined;
     });
 }
 
-function staleWhileRevalidate(request) {
-  return caches.open(CACHE_VERSION).then(function (cache) {
-    return cache.match(request).then(function (hit) {
-      var refresh = fetch(request)
-        .then(function (response) {
-          return putInCache(request, response).then(function () {
-            return response;
-          });
-        })
-        .catch(function (error) {
-          if (hit) return hit;
-          throw error;
-        });
-      return hit || refresh;
+function cacheFirst(event, request) {
+  return lookup(request).then(function (hit) {
+    if (hit) return hit;
+    return fetch(request).then(function (response) {
+      store(event, request, response);
+      return response;
+    });
+  });
+}
+
+function networkFirst(event, request) {
+  // Fall back to the cache only when the network itself fails, never because
+  // of a cache-write problem.
+  return fetch(request).then(
+    function (response) {
+      store(event, request, response);
+      return response;
+    },
+    function (error) {
+      return lookup(request).then(function (hit) {
+        if (hit) return hit;
+        throw error;
+      });
+    }
+  );
+}
+
+function staleWhileRevalidate(event, request) {
+  return lookup(request).then(function (hit) {
+    if (hit) {
+      // Answer from the cache now; refresh it in the background.
+      event.waitUntil(
+        fetch(request)
+          .then(function (response) {
+            return putInCache(request, response);
+          })
+          .catch(function () {})
+      );
+      return hit;
+    }
+    return fetch(request).then(function (response) {
+      store(event, request, response);
+      return response;
     });
   });
 }
@@ -203,11 +229,11 @@ self.addEventListener("fetch", function (event) {
   });
 
   if (strategy === "cache-first") {
-    event.respondWith(cacheFirst(request));
+    event.respondWith(cacheFirst(event, request));
   } else if (strategy === "network-first") {
-    event.respondWith(networkFirst(request));
+    event.respondWith(networkFirst(event, request));
   } else if (strategy === "stale-while-revalidate") {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(staleWhileRevalidate(event, request));
   }
   // "network-only": don't call respondWith, the browser handles it normally.
 });
@@ -217,6 +243,8 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     CACHE_PREFIX: CACHE_PREFIX,
     CACHE_VERSION: CACHE_VERSION,
+    SHELL_PAGES: SHELL_PAGES,
+    SHELL_ASSETS: SHELL_ASSETS,
     PRECACHE_URLS: PRECACHE_URLS,
     MAX_STATIC_ENTRIES: MAX_STATIC_ENTRIES,
     getStrategy: getStrategy,

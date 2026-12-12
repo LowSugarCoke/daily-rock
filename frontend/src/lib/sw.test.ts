@@ -8,6 +8,8 @@ type Strategy =
 interface SwExports {
   CACHE_VERSION: string;
   CACHE_PREFIX: string;
+  SHELL_PAGES: string[];
+  SHELL_ASSETS: string[];
   PRECACHE_URLS: string[];
   MAX_STATIC_ENTRIES: number;
   getStrategy: (input: {
@@ -47,6 +49,53 @@ const basic = (body: string, status = 200) =>
   Object.defineProperty(new Response(body, { status }), "type", {
     value: "basic",
   });
+const fakeResponse = (
+  body: string,
+  o: Partial<{ status: number; type: string; redirected: boolean }> = {}
+) => {
+  const r = new Response(body, { status: 200 });
+  Object.defineProperty(r, "status", { value: o.status ?? 200 });
+  Object.defineProperty(r, "type", { value: o.type ?? "basic" });
+  Object.defineProperty(r, "redirected", { value: o.redirected ?? false });
+  return r;
+};
+
+// Dispatches a fetch event like the browser does and records what the worker
+// handed to respondWith / waitUntil.
+function dispatchFetch(
+  listeners: Record<string, Listener>,
+  request: { url: string; method: string; mode: string }
+) {
+  const waits: Promise<unknown>[] = [];
+  let responded: Promise<Response> | undefined;
+  listeners.fetch({
+    request,
+    respondWith: (p: Promise<Response>) => {
+      responded = p;
+    },
+    waitUntil: (p: Promise<unknown>) => {
+      waits.push(p);
+    },
+  });
+  return {
+    responded: responded as Promise<Response> | undefined,
+    waits,
+    // waitUntil is called while the response is being produced, so wait for it first.
+    settled: async () => {
+      await responded?.catch(() => {});
+      return Promise.all(waits);
+    },
+  };
+}
+
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
 const req = (
   path: string,
   extra: Partial<{ method: string; mode: string }> = {}
@@ -174,6 +223,18 @@ describe("sw.js getStrategy", () => {
     );
   });
 
+  test("precache list and routing both derive from one shell definition", () => {
+    expect(sw.PRECACHE_URLS).toEqual([...sw.SHELL_PAGES, ...sw.SHELL_ASSETS]);
+    for (const page of sw.SHELL_PAGES) {
+      expect(sw.getStrategy(req(page, { mode: "navigate" }))).toBe(
+        "network-first"
+      );
+    }
+    for (const asset of sw.SHELL_ASSETS) {
+      expect(sw.getStrategy(req(asset))).toBe("stale-while-revalidate");
+    }
+  });
+
   test("has a versioned cache name and precaches the app shell", () => {
     expect(sw.CACHE_VERSION).toMatch(/^daily-rock-v\d+$/);
     expect(sw.PRECACHE_URLS).toEqual(
@@ -190,6 +251,7 @@ describe("sw.js getStrategy", () => {
 
 describe("sw.js lifecycle", () => {
   let store: Map<string, Map<string, Response>>;
+  let putHook: (() => Promise<void>) | undefined;
   let fakeCaches: {
     keys: () => Promise<string[]>;
     delete: (name: string) => Promise<boolean>;
@@ -199,6 +261,7 @@ describe("sw.js lifecycle", () => {
 
   beforeEach(() => {
     store = new Map();
+    putHook = undefined;
     const cacheFor = (name: string) => {
       if (!store.has(name)) store.set(name, new Map());
       const m = store.get(name)!;
@@ -207,6 +270,7 @@ describe("sw.js lifecycle", () => {
       return {
         match: async (r: unknown) => m.get(keyOf(r)),
         put: async (r: unknown, res: Response) => {
+          await putHook?.();
           m.set(keyOf(r), res);
         },
         keys: async () => [...m.keys()].map((url) => ({ url })),
@@ -287,19 +351,13 @@ describe("sw.js lifecycle", () => {
     };
     const fetchMock = vi.fn().mockResolvedValueOnce(basic("entry"));
     vi.stubGlobal("fetch", fetchMock);
-    let responded: Promise<Response> | undefined;
-    listeners.fetch({
-      request,
-      respondWith: (p: Promise<Response>) => (responded = p),
-    });
-    expect(await (await responded!).text()).toBe("entry");
+    const online = dispatchFetch(listeners, request);
+    expect(await (await online.responded!).text()).toBe("entry");
+    await online.settled();
 
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    listeners.fetch({
-      request,
-      respondWith: (p: Promise<Response>) => (responded = p),
-    });
-    expect(await (await responded!).text()).toBe("entry");
+    const offline = dispatchFetch(listeners, request);
+    expect(await (await offline.responded!).text()).toBe("entry");
     vi.unstubAllGlobals();
   });
 
@@ -328,21 +386,28 @@ describe("sw.js lifecycle", () => {
     // online: response is returned and stored
     const fetchMock = vi.fn().mockResolvedValueOnce(basic("fresh"));
     vi.stubGlobal("fetch", fetchMock);
-    let responded: Promise<Response> | undefined;
-    listeners.fetch({
-      request,
-      respondWith: (p: Promise<Response>) => (responded = p),
-    });
-    expect(await (await responded!).text()).toBe("fresh");
+    const online = dispatchFetch(listeners, request);
+    expect(await (await online.responded!).text()).toBe("fresh");
+    await online.settled();
     expect(store.get(sw.CACHE_VERSION)!.size).toBe(1);
 
     // offline: falls back to the cache
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    listeners.fetch({
-      request,
-      respondWith: (p: Promise<Response>) => (responded = p),
+    const offline = dispatchFetch(listeners, request);
+    expect(await (await offline.responded!).text()).toBe("fresh");
+    vi.unstubAllGlobals();
+  });
+
+  test("network-first rejects with the network error when offline and nothing is cached", async () => {
+    const { listeners } = loadSw(fakeCaches);
+    const offline = new TypeError("offline");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(offline));
+    const { responded } = dispatchFetch(listeners, {
+      url: `${ORIGIN}/history`,
+      method: "GET",
+      mode: "navigate",
     });
-    expect(await (await responded!).text()).toBe("fresh");
+    await expect(responded).rejects.toBe(offline);
     vi.unstubAllGlobals();
   });
 
@@ -354,16 +419,12 @@ describe("sw.js lifecycle", () => {
       cache.set(`${ORIGIN}/_next/static/chunks/old-${i}.js`, new Response("x"));
     }
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("new")));
-    let responded: Promise<Response> | undefined;
-    listeners.fetch({
-      request: {
-        url: `${ORIGIN}/_next/static/chunks/new.js`,
-        method: "GET",
-        mode: "no-cors",
-      },
-      respondWith: (p: Promise<Response>) => (responded = p),
+    const { settled } = dispatchFetch(listeners, {
+      url: `${ORIGIN}/_next/static/chunks/new.js`,
+      method: "GET",
+      mode: "no-cors",
     });
-    await responded;
+    await settled();
     const urls = [...cache.keys()];
     expect(urls).toContain(`${ORIGIN}/history`);
     expect(urls).toContain(`${ORIGIN}/_next/static/chunks/new.js`);
@@ -374,16 +435,228 @@ describe("sw.js lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
+  test("only trims after a /_next/static/ entry is added, not after a page", async () => {
+    const { sw, listeners } = loadSw(fakeCaches);
+    const cache = store.set(sw.CACHE_VERSION, new Map()).get(sw.CACHE_VERSION)!;
+    const extra = 5;
+    for (let i = 0; i < sw.MAX_STATIC_ENTRIES + extra; i++) {
+      cache.set(`${ORIGIN}/_next/static/chunks/old-${i}.js`, new Response("x"));
+    }
+    const staticCount = () =>
+      [...cache.keys()].filter((u) => u.includes("/_next/static/")).length;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("page")));
+
+    const page = dispatchFetch(listeners, {
+      url: `${ORIGIN}/history`,
+      method: "GET",
+      mode: "navigate",
+    });
+    await page.settled();
+    expect(cache.has(`${ORIGIN}/history`)).toBe(true);
+    expect(staticCount()).toBe(sw.MAX_STATIC_ENTRIES + extra);
+
+    const asset = dispatchFetch(listeners, {
+      url: `${ORIGIN}/_next/static/chunks/new.js`,
+      method: "GET",
+      mode: "no-cors",
+    });
+    await asset.settled();
+    expect(staticCount()).toBe(sw.MAX_STATIC_ENTRIES);
+    vi.unstubAllGlobals();
+  });
+
   test("does not cache error responses", async () => {
     const { sw, listeners } = loadSw(fakeCaches);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("nope", 500)));
-    let responded: Promise<Response> | undefined;
-    listeners.fetch({
-      request: { url: `${ORIGIN}/`, method: "GET", mode: "navigate" },
-      respondWith: (p: Promise<Response>) => (responded = p),
+    const { responded, settled } = dispatchFetch(listeners, {
+      url: `${ORIGIN}/`,
+      method: "GET",
+      mode: "navigate",
     });
     await responded;
+    await settled();
     expect(store.get(sw.CACHE_VERSION)?.size ?? 0).toBe(0);
     vi.unstubAllGlobals();
+  });
+
+  describe("only caches clean 200 same-origin responses", () => {
+    const uncacheable: [string, () => Response][] = [
+      ["opaque", () => fakeResponse("o", { type: "opaque", status: 0 })],
+      ["redirected", () => fakeResponse("r", { redirected: true })],
+      ["404", () => fakeResponse("nf", { status: 404 })],
+      ["206 partial", () => fakeResponse("p", { status: 206 })],
+    ];
+    const strategies: [string, { url: string; mode: string }][] = [
+      ["network-first", { url: `${ORIGIN}/history`, mode: "navigate" }],
+      ["cache-first", { url: `${ORIGIN}/_next/static/a.js`, mode: "no-cors" }],
+      ["stale-while-revalidate", { url: `${ORIGIN}/icon-192.png`, mode: "no-cors" }],
+    ];
+
+    for (const [strategy, target] of strategies) {
+      test.each(uncacheable)(
+        `${strategy}: %s response is returned but never stored`,
+        async (_label, make) => {
+          const { sw, listeners } = loadSw(fakeCaches);
+          const network = make();
+          vi.stubGlobal("fetch", vi.fn().mockResolvedValue(network));
+          const { responded, settled } = dispatchFetch(listeners, {
+            ...target,
+            method: "GET",
+          });
+          expect(await responded).toBe(network);
+          await settled();
+          expect(store.get(sw.CACHE_VERSION)?.size ?? 0).toBe(0);
+          vi.unstubAllGlobals();
+        }
+      );
+    }
+  });
+
+  describe("cache writes are best-effort and off the critical path", () => {
+    const pageRequest = {
+      url: `${ORIGIN}/history`,
+      method: "GET",
+      mode: "navigate",
+    };
+    const assetRequest = {
+      url: `${ORIGIN}/_next/static/chunks/a.js`,
+      method: "GET",
+      mode: "no-cors",
+    };
+
+    test("network-first still returns the network response when cache.put rejects", async () => {
+      putHook = async () => {
+        throw new DOMException("quota", "QuotaExceededError");
+      };
+      const { listeners } = loadSw(fakeCaches);
+      const fetchMock = vi.fn().mockResolvedValue(basic("fresh"));
+      vi.stubGlobal("fetch", fetchMock);
+      const { responded, settled } = dispatchFetch(listeners, pageRequest);
+      expect(await (await responded!).text()).toBe("fresh");
+      await expect(settled()).resolves.toBeDefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
+    });
+
+    test("cache-first still returns the network response when cache.put rejects", async () => {
+      putHook = async () => {
+        throw new DOMException("quota", "QuotaExceededError");
+      };
+      const { listeners } = loadSw(fakeCaches);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("chunk")));
+      const { responded, settled } = dispatchFetch(listeners, assetRequest);
+      expect(await (await responded!).text()).toBe("chunk");
+      await expect(settled()).resolves.toBeDefined();
+      vi.unstubAllGlobals();
+    });
+
+    test("cache-first treats an unusable cache as a miss and still fetches", async () => {
+      const broken = {
+        ...fakeCaches,
+        open: async () => {
+          throw new Error("storage disabled");
+        },
+      };
+      const { listeners } = loadSw(broken);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("chunk")));
+      const { responded, settled } = dispatchFetch(listeners, assetRequest);
+      expect(await (await responded!).text()).toBe("chunk");
+      await expect(settled()).resolves.toBeDefined();
+      vi.unstubAllGlobals();
+    });
+
+    for (const [name, target] of [
+      ["network-first", pageRequest],
+      ["cache-first", assetRequest],
+    ] as const) {
+      test(`${name}: respondWith resolves before the cache write finishes`, async () => {
+        const gate = deferred();
+        putHook = () => gate.promise;
+        const { sw, listeners } = loadSw(fakeCaches);
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("body")));
+        const { responded, settled } = dispatchFetch(listeners, target);
+
+        // The page gets its response while cache.put is still blocked.
+        expect(await (await responded!).text()).toBe("body");
+        expect(store.get(sw.CACHE_VERSION)?.size ?? 0).toBe(0);
+
+        gate.resolve();
+        await settled();
+        expect(store.get(sw.CACHE_VERSION)!.size).toBe(1);
+        vi.unstubAllGlobals();
+      });
+    }
+  });
+
+  describe("cache-first", () => {
+    test("a hit never calls fetch and returns the cached response", async () => {
+      const { sw, listeners } = loadSw(fakeCaches);
+      const cached = basic("cached chunk");
+      const url = `${ORIGIN}/_next/static/chunks/a.js`;
+      store.set(sw.CACHE_VERSION, new Map([[url, cached]]));
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      const { responded, settled } = dispatchFetch(listeners, {
+        url,
+        method: "GET",
+        mode: "no-cors",
+      });
+      expect(await responded).toBe(cached);
+      await settled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
+    });
+  });
+
+  describe("stale-while-revalidate", () => {
+    const url = `${ORIGIN}/icon-192.png`;
+    const request = { url, method: "GET", mode: "no-cors" };
+
+    test("a hit returns the old response immediately and refreshes the cache in the background", async () => {
+      const { sw, listeners } = loadSw(fakeCaches);
+      const old = basic("old icon");
+      store.set(sw.CACHE_VERSION, new Map([[url, old]]));
+      const gate = deferred();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async () => {
+          await gate.promise;
+          return basic("new icon");
+        })
+      );
+      const { responded, settled } = dispatchFetch(listeners, request);
+
+      // Answered from the cache while the refresh is still in flight.
+      expect(await responded).toBe(old);
+      expect(store.get(sw.CACHE_VERSION)!.get(url)).toBe(old);
+
+      gate.resolve();
+      await settled();
+      expect(await store.get(sw.CACHE_VERSION)!.get(url)!.text()).toBe(
+        "new icon"
+      );
+      vi.unstubAllGlobals();
+    });
+
+    test("a hit survives a failing background refresh", async () => {
+      const { sw, listeners } = loadSw(fakeCaches);
+      const old = basic("old icon");
+      store.set(sw.CACHE_VERSION, new Map([[url, old]]));
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+      const { responded, settled } = dispatchFetch(listeners, request);
+      expect(await responded).toBe(old);
+      await expect(settled()).resolves.toBeDefined();
+      expect(store.get(sw.CACHE_VERSION)!.get(url)).toBe(old);
+      vi.unstubAllGlobals();
+    });
+
+    test("an empty cache with a failing fetch rejects", async () => {
+      const { listeners } = loadSw(fakeCaches);
+      const offline = new TypeError("offline");
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(offline));
+      const { responded } = dispatchFetch(listeners, request);
+      await expect(responded).rejects.toBe(offline);
+      vi.unstubAllGlobals();
+    });
   });
 });
