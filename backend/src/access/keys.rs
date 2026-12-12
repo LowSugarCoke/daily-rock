@@ -427,4 +427,92 @@ mod tests {
         assert!(!other.has_keys());
         assert!(other.refresh_due(1_001), "no cooldown carried over");
     }
+
+    const TEAM: &str = "team-a.cloudflareaccess.com";
+    const OTHER_TEAM: &str = "team-b.cloudflareaccess.com";
+
+    /// Empties the process-wide key cache so a test starts from a known state.
+    fn reset_cache() {
+        CACHE.with(|cache| *cache.borrow_mut() = DomainCache::default());
+    }
+
+    /// Puts `team`'s cache in the state `setup` describes, then returns a source for it.
+    /// Every setup marks an attempt "just now", so `download` takes the skip branch
+    /// and never calls `worker::Fetch` (which needs the Workers runtime).
+    fn source_with(team: &str, setup: impl FnOnce(&mut KeyCache, u64)) -> WorkersKeySource {
+        let source = WorkersKeySource::new(team);
+        source.with_cache(|cache| setup(cache, get_current_timestamp()));
+        source
+    }
+
+    #[tokio::test]
+    async fn refresh_while_a_download_is_running_and_no_keys_is_an_error() {
+        reset_cache();
+        let source = source_with(TEAM, |cache, now| assert!(cache.begin_refresh(now)));
+
+        let result = source.refresh().await;
+
+        assert!(
+            result.is_err(),
+            "no keys and no download allowed must report 503"
+        );
+        assert!(source.key_for("kid-a").is_none());
+    }
+
+    #[tokio::test]
+    async fn refresh_after_a_failed_download_and_no_keys_is_an_error() {
+        reset_cache();
+        let source = source_with(TEAM, |cache, now| {
+            assert!(cache.begin_refresh(now));
+            cache.record_failure(now);
+        });
+
+        assert!(source.refresh().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn refresh_skips_the_download_and_keeps_keys_after_a_recent_success() {
+        reset_cache();
+        let source = source_with(TEAM, |cache, now| {
+            cache.record_success(keys_of("kid-a"), now);
+            // Still inside the success cooldown, so another download is not started.
+            assert!(!cache.begin_refresh(now), "success cooldown still applies");
+        });
+
+        assert_eq!(source.refresh().await, Ok(()));
+        assert!(source.key_for("kid-a").is_some());
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_keys_while_a_new_download_is_running() {
+        reset_cache();
+        let source = source_with(TEAM, |cache, now| {
+            // Keys from long ago, so the next attempt is due; it is marked Running.
+            cache.record_success(keys_of("kid-a"), now - REFRESH_COOLDOWN_SECS - 1);
+            assert!(cache.begin_refresh(now));
+        });
+
+        assert_eq!(source.refresh().await, Ok(()));
+        assert!(source.key_for("kid-a").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_source_for_another_team_domain_does_not_see_the_first_domains_keys() {
+        reset_cache();
+        let first = source_with(TEAM, |cache, now| {
+            cache.record_success(keys_of("kid-a"), now)
+        });
+        assert!(first.key_for("kid-a").is_some());
+
+        // Same process-wide cache, different domain: the keys must not carry over.
+        let second = source_with(OTHER_TEAM, |cache, now| {
+            assert!(!cache.has_keys());
+            assert!(cache.begin_refresh(now), "no cooldown carried over");
+        });
+        assert!(second.key_for("kid-a").is_none());
+        assert!(
+            second.refresh().await.is_err(),
+            "the other domain has no keys of its own"
+        );
+    }
 }
