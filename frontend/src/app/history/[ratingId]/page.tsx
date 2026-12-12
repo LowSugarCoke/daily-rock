@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import styles from "./page.module.css";
 import type { HistoryItem } from "@/lib/types";
-import { useHistory } from "@/lib/history-client";
+import { useHistory } from "@/lib/history-context";
 import { formatDayMonth } from "@/lib/history-stats";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";

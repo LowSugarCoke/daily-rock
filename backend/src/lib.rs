@@ -314,6 +314,7 @@ mod tests {
     #[tokio::test]
     async fn test_history_artist_and_genre_filters_ignore_ascii_case() {
         let server = TestServer::new(app());
+        rate_current_selection(&server).await;
         server
             .post("/api/ratings")
             .json(&handlers::CreateRatingRequest {
@@ -354,15 +355,128 @@ mod tests {
         assert_eq!(body.len(), 3);
         assert!(body.iter().all(|p| p.listened == 0 && p.total == 1));
 
-        server
-            .post("/api/ratings")
-            .json(&serde_json::json!({ "daily_selection_id": "3", "rating": 5 }))
-            .await
-            .assert_status(http::StatusCode::CREATED);
+        // Songs unlock one at a time, so rating song 3 takes songs 1 and 2 first.
+        for id in ["1", "2", "3"] {
+            server
+                .post("/api/ratings")
+                .json(&serde_json::json!({ "daily_selection_id": id, "rating": 5 }))
+                .await
+                .assert_status(http::StatusCode::CREATED);
+        }
 
         let body: Vec<progress::EraProgress> = server.get("/api/progress").await.json();
         assert_eq!(body[2].era, "1970s");
         assert_eq!(body[2].listened, 1);
+        assert_eq!(body[0].listened, 1);
+        assert_eq!(body[1].listened, 1);
+    }
+
+    /// Rates the current daily selection with 4 stars and returns its id.
+    async fn rate_current_selection(server: &TestServer) -> String {
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": current.id, "rating": 4 }))
+            .await
+            .assert_status(http::StatusCode::CREATED);
+        current.id
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_accepts_the_current_daily_selection() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "1", "rating": 4 }))
+            .await;
+
+        response.assert_status(http::StatusCode::CREATED);
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].song_id, "1");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_a_future_song() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "3", "rating": 5 }))
+            .await;
+
+        response.assert_status(http::StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<String>(), "Only today's song can be rated");
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert!(history.is_empty());
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "1");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_an_unknown_song() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "no-such-song", "rating": 5 }))
+            .await;
+
+        response.assert_status(http::StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<String>(), "Only today's song can be rated");
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert!(history.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_again_updates_an_already_rated_song() {
+        let server = TestServer::new(app());
+        rate_first_song(&server).await;
+        // Song 1 is no longer the daily selection, but it keeps its rating.
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "2");
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "1", "rating": 2, "note": "Second thoughts" }))
+            .await;
+
+        response.assert_status(http::StatusCode::CREATED);
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].song_id, "1");
+        assert_eq!(history[0].rating, 2);
+        assert_eq!(history[0].note.as_deref(), Some("Second thoughts"));
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "2");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_every_song_once_all_are_rated() {
+        let server = TestServer::new(app());
+        for id in ["1", "2", "3"] {
+            server
+                .post("/api/ratings")
+                .json(&serde_json::json!({ "daily_selection_id": id, "rating": 3 }))
+                .await
+                .assert_status(http::StatusCode::CREATED);
+        }
+        server
+            .get("/api/daily_selection")
+            .await
+            .assert_status(http::StatusCode::NOT_FOUND);
+
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "4", "rating": 3 }))
+            .await
+            .assert_status(http::StatusCode::BAD_REQUEST);
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "2", "rating": 1 }))
+            .await
+            .assert_status(http::StatusCode::CREATED);
     }
 
     /// Rates song 1 (5 stars, with a note) and returns the new rating's id from the history.

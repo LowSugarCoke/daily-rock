@@ -2,6 +2,16 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import Home from "./page";
 
+const mockRefresh = vi.fn().mockResolvedValue(undefined);
+vi.mock("@/lib/history-context", () => ({
+  useHistory: () => ({
+    items: [],
+    loading: false,
+    error: null,
+    refresh: mockRefresh,
+  }),
+}));
+
 const mockSong = {
   id: "1",
   title: "Johnny B. Goode",
@@ -32,6 +42,7 @@ const mockNextSong = {
 
 describe("Home Component", () => {
   beforeEach(() => {
+    mockRefresh.mockClear();
     vi.stubGlobal("fetch", vi.fn());
   });
 
@@ -140,7 +151,7 @@ describe("Home Component", () => {
     expect(player).toHaveAttribute("allowfullscreen");
   });
 
-  test("renders empty/no-song state when backend returns 404", async () => {
+  test("says all caught up when backend returns 404", async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: false,
       status: 404,
@@ -155,12 +166,19 @@ describe("Home Component", () => {
       ).not.toBeInTheDocument();
     });
 
+    expect(screen.getByText("All caught up")).toBeInTheDocument();
     expect(
-      screen.getByText("No daily selection available")
+      screen.getByText(
+        "You've rated every song so far. New songs will show up here when they're added."
+      )
     ).toBeInTheDocument();
     expect(
-      screen.getByText("There are no songs loaded in the database yet.")
-    ).toBeInTheDocument();
+      screen.getByRole("link", { name: /look back through your history/i })
+    ).toHaveAttribute("href", "/history");
+    expect(
+      screen.queryByText("No daily selection available")
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load/)).not.toBeInTheDocument();
   });
 
   test("renders error state when backend fetch fails", async () => {
@@ -414,6 +432,8 @@ describe("Home Component", () => {
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
     });
+    // The header streak is told to refresh once the rating is saved.
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Led Zeppelin")).toBeInTheDocument();
     expect(screen.getByText("1960s")).toBeInTheDocument();
     expect(screen.getByText("Hard Rock")).toBeInTheDocument();
@@ -439,7 +459,7 @@ describe("Home Component", () => {
     expect(noteTextareaAfter).toHaveValue("");
   });
 
-  test("successfully submits rating and note, and handles 404 (no more songs) gracefully", async () => {
+  test("saving the last song refreshes the history and ends on all caught up", async () => {
     let callCount = 0;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const urlStr = typeof url === "string" ? url : (url as Request).url || "";
@@ -488,16 +508,35 @@ describe("Home Component", () => {
 
     // 3. Verification of "no song" view after success
     await waitFor(() => {
-      expect(
-        screen.getByText("No daily selection available")
-      ).toBeInTheDocument();
+      expect(screen.getByText("All caught up")).toBeInTheDocument();
     });
-    expect(
-      screen.getByText("There are no songs loaded in the database yet.")
-    ).toBeInTheDocument();
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Success! Loading next selection...")
     ).not.toBeInTheDocument();
+  });
+
+  test("does not refresh the history when saving fails", async () => {
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => "Nope",
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => mockSong } as Response;
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 4 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    expect(await screen.findByText("Nope")).toBeInTheDocument();
+    expect(mockRefresh).not.toHaveBeenCalled();
+    expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
   });
 });

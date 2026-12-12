@@ -38,20 +38,17 @@
   color: var(--ok);
 }
 
-.statusBox.error,
-.statusBox.warning {
+.statusBox.error {
   align-items: flex-start;
 }
 
-.errorContent,
-.warningContent {
+.errorContent {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.errorTitle,
-.warningTitle {
+.errorTitle {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);
@@ -61,8 +58,7 @@
   color: var(--danger);
 }
 
-.errorMessage,
-.warningMessage {
+.errorMessage {
   font-size: 14px;
   color: var(--text-2);
 }
@@ -81,6 +77,45 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+/* Every song rated: handwritten, like the empty states elsewhere */
+.caughtUp {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 560px;
+  padding: 12px 0;
+  font-family: var(--font-hand);
+  color: var(--pen);
+  transform: rotate(-1deg);
+}
+
+.caughtUpTitle {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.caughtUpMessage {
+  font-size: 28px;
+  line-height: 1.3;
+}
+
+.caughtUpLink {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 26px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+
+.caughtUpLink:hover {
+  transform: translateX(3px);
 }
 
 /* Rating form */

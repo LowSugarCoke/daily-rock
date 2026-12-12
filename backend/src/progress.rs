@@ -165,8 +165,10 @@ mod tests {
     }
 
     impl SongStore for FailingStore {
-        fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
-            Box::pin(async { None })
+        fn get_daily_selection(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Song>>> + Send + '_>> {
+            Box::pin(async { Ok(None) })
         }
 
         fn save_rating(
@@ -200,6 +202,13 @@ mod tests {
             &self,
         ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
             Box::pin(async { Err(worker::Error::RustError("ratings query failed".to_string())) })
+        }
+
+        fn has_rating(
+            &self,
+            _song_id: String,
+        ) -> Pin<Box<dyn Future<Output = worker::Result<bool>> + Send + '_>> {
+            Box::pin(async { Ok(false) })
         }
 
         fn update_rating(

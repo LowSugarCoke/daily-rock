@@ -10,7 +10,7 @@ import {
   formatDayMonth,
 } from "@/lib/history-stats";
 import type { HistoryItem } from "@/lib/types";
-import { useHistory } from "@/lib/history-client";
+import { useHistory } from "@/lib/history-context";
 import { ratingWord } from "@/lib/rating";
 import { PenCircle } from "@/components/Diary";
 

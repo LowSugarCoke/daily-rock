@@ -1,53 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import styles from "./page.module.css";
-import type { Song } from "@/lib/types";
+import { submitRating, useDailySelection } from "@/lib/daily-client";
+import { useHistory } from "@/lib/history-context";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
 import { NoteCard, NoteInput, RatingScale } from "@/components/Diary";
 
 export default function Home() {
-  const [song, setSong] = useState<Song | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const [noSong, setNoSong] = useState<boolean>(false);
+  const { state, reload } = useDailySelection();
+  const { refresh: refreshHistory } = useHistory();
+  const { song, error } = state;
+  const loading = state.status === "loading";
 
   // Rating and progression states
   const [rating, setRating] = useState<number | null>(null);
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [submitSuccess, setSubmitSuccess] = useState<boolean>(false);
+  const [saved, setSaved] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [fetchTrigger, setFetchTrigger] = useState<number>(0);
-
-  useEffect(() => {
-    fetch("/api/daily_selection")
-      .then((res) => {
-        if (res.status === 404) {
-          setNoSong(true);
-          setLoading(false);
-          setSubmitSuccess(false); // Reset success state when no song is found
-          return null;
-        }
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data: Song | null) => {
-        if (data) {
-          setSong(data);
-          setLoading(false);
-          setSubmitSuccess(false); // Clear success state once new song is fetched
-        }
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-        setSubmitSuccess(false); // Reset success state on error
-      });
-  }, [fetchTrigger]);
 
   useCoverTheme(song?.cover_color);
 
@@ -63,42 +36,13 @@ export default function Home() {
     setValidationError(null);
 
     try {
-      const response = await fetch("/api/ratings", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          daily_selection_id: song.id,
-          rating,
-          note: note.trim() || null,
-        }),
-      });
-
-      if (!response.ok) {
-        const errData =
-          (await (
-            typeof response.clone === "function" ? response.clone() : response
-          )
-            .json()
-            .catch(() => null)) || (await response.text().catch(() => null));
-        const errMsg =
-          typeof errData === "string"
-            ? errData
-            : errData
-              ? JSON.stringify(errData)
-              : response.statusText;
-        throw new Error(errMsg);
-      }
-
-      setSubmitSuccess(true);
-      setSong(null); // Clear the rated song state immediately to prevent regression/residual UI
+      await submitRating({ songId: song.id, rating, note });
+      setSaved(true);
       setRating(null);
       setNote("");
-      setLoading(true);
-      setError(null);
-      setNoSong(false);
-      setFetchTrigger((prev) => prev + 1);
+      // Today's song is gone, so load the next one, and update the header streak.
+      reload();
+      void refreshHistory();
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -118,14 +62,14 @@ export default function Home() {
           <span className={styles.eyebrow}>Today&apos;s Selection</span>
         </p>
 
-        {loading && !submitSuccess && (
+        {loading && !saved && (
           <div className={styles.statusBox}>
             <span className={styles.spinner} aria-hidden="true"></span>
             {"Loading today's selection..."}
           </div>
         )}
 
-        {submitSuccess && (
+        {loading && saved && (
           <div className={`${styles.statusBox} ${styles.success}`}>
             <span>Success! Loading next selection...</span>
           </div>
@@ -142,20 +86,21 @@ export default function Home() {
           </div>
         )}
 
-        {noSong && (
-          <div className={`${styles.statusBox} ${styles.warning}`}>
-            <div className={styles.warningContent}>
-              <h3 className={styles.warningTitle}>
-                No daily selection available
-              </h3>
-              <p className={styles.warningMessage}>
-                There are no songs loaded in the database yet.
-              </p>
-            </div>
+        {state.status === "caught-up" && (
+          <div className={styles.caughtUp}>
+            <h3 className={styles.caughtUpTitle}>All caught up</h3>
+            <p className={styles.caughtUpMessage}>
+              {
+                "You've rated every song so far. New songs will show up here when they're added."
+              }
+            </p>
+            <Link href="/history" className={styles.caughtUpLink}>
+              Look back through your history &rarr;
+            </Link>
           </div>
         )}
 
-        {song && !loading && (
+        {song && (
           <SongSpread
             song={song}
             stamp={`${stampDate} · Day ${Number(song.id)}`}

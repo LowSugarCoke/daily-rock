@@ -13,8 +13,10 @@ fn unavailable<T>() -> worker::Result<T> {
 }
 
 impl SongStore for UnavailableStore {
-    fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
-        Box::pin(async { None })
+    fn get_daily_selection(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Song>>> + Send + '_>> {
+        Box::pin(async { unavailable() })
     }
     fn save_rating(
         &self,
@@ -34,6 +36,12 @@ impl SongStore for UnavailableStore {
     fn get_rated_ids(
         &self,
     ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
+        Box::pin(async { unavailable() })
+    }
+    fn has_rating(
+        &self,
+        _: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<bool>> + Send + '_>> {
         Box::pin(async { unavailable() })
     }
     fn update_rating(
@@ -57,6 +65,12 @@ fn assert_store_error(response: axum_test::TestResponse) {
 async fn app_error_progress_store_failure() {
     let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
     assert_store_error(server.get("/api/progress").await);
+}
+
+#[tokio::test]
+async fn app_error_daily_selection_store_failure() {
+    let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
+    assert_store_error(server.get("/api/daily_selection").await);
 }
 
 #[tokio::test]

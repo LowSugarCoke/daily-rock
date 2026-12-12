@@ -40,7 +40,7 @@ pub async fn get_current_daily_selection(
     let song = state
         .song_store
         .get_daily_selection()
-        .await
+        .await?
         .ok_or_else(|| AppError::NotFound("No song found".to_string()))?;
     Ok(Json(song))
 }
@@ -49,9 +49,9 @@ pub async fn get_current_daily_selection(
 const MAX_ID_LEN: usize = 64;
 /// Longest accepted note, in characters.
 const MAX_NOTE_CHARS: usize = 1024;
-/// Lowest and highest star score.
-const MIN_SCORE: u8 = 1;
-const MAX_SCORE: u8 = 5;
+/// Lowest and highest star rating.
+const MIN_RATING: u8 = 1;
+const MAX_RATING: u8 = 5;
 
 /// Rejects an id longer than `MAX_ID_LEN` with `message`.
 fn validate_id(id: &str, message: &str) -> Result<(), AppError> {
@@ -61,11 +61,11 @@ fn validate_id(id: &str, message: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Rejects a star score outside `MIN_SCORE..=MAX_SCORE`.
-fn validate_score(score: u8) -> Result<(), AppError> {
-    if !(MIN_SCORE..=MAX_SCORE).contains(&score) {
+/// Rejects a star rating outside `MIN_RATING..=MAX_RATING`.
+fn validate_rating(rating: u8) -> Result<(), AppError> {
+    if !(MIN_RATING..=MAX_RATING).contains(&rating) {
         return Err(AppError::BadRequest(format!(
-            "Rating must be between {MIN_SCORE} and {MAX_SCORE}"
+            "Rating must be between {MIN_RATING} and {MAX_RATING}"
         )));
     }
     Ok(())
@@ -88,6 +88,25 @@ pub struct CreateRatingRequest {
     pub note: Option<String>,
 }
 
+/// Only the current daily selection can get a new rating. A song that already has a
+/// rating stays open for re-rating, which updates the existing rating. Any other song,
+/// such as a future one or an unknown id, is rejected.
+async fn ensure_rateable(
+    store: &(dyn crate::store::SongStore + Send + Sync),
+    song_id: &str,
+) -> Result<(), AppError> {
+    let is_current = store
+        .get_daily_selection()
+        .await?
+        .is_some_and(|song| song.id == song_id);
+    if is_current || store.has_rating(song_id.to_string()).await? {
+        return Ok(());
+    }
+    Err(AppError::BadRequest(
+        "Only today's song can be rated".to_string(),
+    ))
+}
+
 pub async fn submit_rating(
     State(state): State<crate::AppState>,
     Json(payload): Json<CreateRatingRequest>,
@@ -96,10 +115,11 @@ pub async fn submit_rating(
         &payload.daily_selection_id,
         "Daily selection ID is too long",
     )?;
-    validate_score(payload.rating)?;
+    validate_rating(payload.rating)?;
     if let Some(ref note) = payload.note {
         validate_note(note)?;
     }
+    ensure_rateable(state.song_store.as_ref(), &payload.daily_selection_id).await?;
 
     // Generate a simple in-memory rating id
     let rating_id = {
@@ -153,7 +173,7 @@ pub struct UpdateRatingRequest {
     pub note: Option<String>,
 }
 
-/// `PUT /api/ratings/{id}`: edits the score and/or note of a past rating.
+/// `PUT /api/ratings/{id}`: edits the rating and/or note of a past rating.
 ///
 /// An empty note removes the note. Responds 400 for invalid input (nothing is saved),
 /// 404 when no rating has this id, and 200 with the updated rating otherwise.
@@ -169,7 +189,7 @@ pub async fn update_rating(
     }
 
     if let Some(rating) = payload.rating {
-        validate_score(rating)?;
+        validate_rating(rating)?;
     }
     if let Some(ref note) = payload.note {
         validate_note(note)?;

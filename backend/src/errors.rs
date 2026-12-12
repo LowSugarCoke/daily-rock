@@ -105,8 +105,8 @@ mod tests {
     }
 
     fn propagate(result: worker::Result<u8>) -> Result<u8, AppError> {
-        let score = result?;
-        Ok(score)
+        let rating = result?;
+        Ok(rating)
     }
 
     #[test]

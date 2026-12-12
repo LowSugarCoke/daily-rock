@@ -2,6 +2,15 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import HistoryEntryPage from "./page";
 import { mockHistory } from "@/test/history-fixture";
+import { HistoryProvider } from "@/lib/history-context";
+
+function renderPage() {
+  return render(
+    <HistoryProvider>
+      <HistoryEntryPage />
+    </HistoryProvider>
+  );
+}
 
 let mockRatingId = "r3";
 vi.mock("next/navigation", () => ({
@@ -26,7 +35,7 @@ describe("HistoryEntryPage", () => {
   });
 
   test("shows the song, when you heard it, and its credits", async () => {
-    render(<HistoryEntryPage />);
+    renderPage();
 
     expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
     expect(screen.getByText("Led Zeppelin")).toBeInTheDocument();
@@ -36,7 +45,7 @@ describe("HistoryEntryPage", () => {
   });
 
   test("lets you listen to the song again", async () => {
-    render(<HistoryEntryPage />);
+    renderPage();
 
     const player = await screen.findByTitle("Whole Lotta Love - Led Zeppelin");
     expect(player).toHaveAttribute(
@@ -46,7 +55,7 @@ describe("HistoryEntryPage", () => {
   });
 
   test("shows your rating and note", async () => {
-    render(<HistoryEntryPage />);
+    renderPage();
 
     expect(
       await screen.findByLabelText("Your rating: Classic")
@@ -55,7 +64,7 @@ describe("HistoryEntryPage", () => {
   });
 
   test("links back to the history list", async () => {
-    render(<HistoryEntryPage />);
+    renderPage();
 
     await screen.findByText("Whole Lotta Love");
     expect(screen.getByRole("link", { name: /history/i })).toHaveAttribute(
@@ -66,10 +75,41 @@ describe("HistoryEntryPage", () => {
 
   test("says so when the entry is not in your history", async () => {
     mockRatingId = "missing";
-    render(<HistoryEntryPage />);
+    renderPage();
 
     expect(
       await screen.findByText("This song isn't in your history.")
     ).toBeInTheDocument();
+  });
+
+  test("fetches the history only once", async () => {
+    renderPage();
+
+    await screen.findByText("Whole Lotta Love");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test("shows the load error, not 'not in your history', when the request fails", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    } as Response);
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Failed to load this entry: HTTP error! status: 500"
+    );
+    expect(
+      screen.queryByText("This song isn't in your history.")
+    ).not.toBeInTheDocument();
+  });
+
+  test("shows 'No notes that day.' when the entry has no note", async () => {
+    mockRatingId = "r2";
+    renderPage();
+
+    expect(await screen.findByText("Paranoid")).toBeInTheDocument();
+    expect(screen.getByText("No notes that day.")).toBeInTheDocument();
   });
 });

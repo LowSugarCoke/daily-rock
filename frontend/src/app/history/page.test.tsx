@@ -8,6 +8,15 @@ import {
 import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import HistoryPage from "./page";
 import { mockHistory } from "@/test/history-fixture";
+import { HistoryProvider } from "@/lib/history-context";
+
+function renderPage() {
+  return render(
+    <HistoryProvider>
+      <HistoryPage />
+    </HistoryProvider>
+  );
+}
 
 describe("HistoryPage", () => {
   beforeEach(() => {
@@ -30,7 +39,7 @@ describe("HistoryPage", () => {
   });
 
   test("fetches and renders every history row", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -39,8 +48,16 @@ describe("HistoryPage", () => {
     expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
   });
 
+  test("fetches the history only once", async () => {
+    renderPage();
+
+    await screen.findByText("Whole Lotta Love");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("/api/history");
+  });
+
   test("summarises the stats in one line", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     // (5 + 4 + 3) / 3 = 4, and the fixture has three days in a row.
     expect(
@@ -49,7 +66,7 @@ describe("HistoryPage", () => {
   });
 
   test("keeps era and genre behind the Filter toggle", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     const toggle = await screen.findByRole("button", { name: /filter/i });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -63,7 +80,7 @@ describe("HistoryPage", () => {
   });
 
   test("filters the list by search text", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -79,7 +96,7 @@ describe("HistoryPage", () => {
   });
 
   test("filters the list by era", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -99,7 +116,7 @@ describe("HistoryPage", () => {
   });
 
   test("filters the list by genre, and a second tap clears it", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -117,7 +134,7 @@ describe("HistoryPage", () => {
   });
 
   test("search also matches album and genre", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -137,7 +154,7 @@ describe("HistoryPage", () => {
   });
 
   test("shows an empty state when filters match nothing", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     await waitFor(() => {
       expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
@@ -150,7 +167,7 @@ describe("HistoryPage", () => {
     expect(screen.getByText(/no results/i)).toBeInTheDocument();
   });
   test("shows each row's album, year, cover and rating in words", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
     expect(within(row).getByText("Led Zeppelin II, 1969")).toBeInTheDocument();
@@ -189,12 +206,12 @@ describe("HistoryPage", () => {
         status: 200,
         json: async () => manyGenres,
       } as Response);
-      render(<HistoryPage />);
+      renderPage();
       fireEvent.click(await screen.findByRole("button", { name: /filter/i }));
     }
 
     test("shows every genre when there are 12 or fewer, with no more link", async () => {
-      render(<HistoryPage />);
+      renderPage();
       fireEvent.click(await screen.findByRole("button", { name: /filter/i }));
 
       expect(genreLabels()).toEqual([
@@ -258,7 +275,7 @@ describe("HistoryPage", () => {
   });
 
   test("links each entry to its own page", async () => {
-    render(<HistoryPage />);
+    renderPage();
 
     const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
     expect(within(row).getByRole("link")).toHaveAttribute(
