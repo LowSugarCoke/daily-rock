@@ -80,16 +80,32 @@ pub fn parse_jwks(body: &str) -> Result<HashMap<String, DecodingKey>, KeyFetchEr
     Ok(keys)
 }
 
-/// Do not download the keys more than once in this many seconds. Without it,
-/// anyone could make the Worker download on every request by sending tokens
-/// with made-up `kid`s.
+/// After a successful download, do not download again for this many seconds.
+/// Without a cooldown, anyone could make the Worker download on every request
+/// by sending tokens with made-up `kid`s.
 pub const REFRESH_COOLDOWN_SECS: u64 = 30;
 
-/// The keys we hold and when we last downloaded them.
+/// After a failed (or still running) download, wait this long before trying again.
+/// Shorter than the success cooldown so the Worker recovers quickly, but long
+/// enough that a broken certs endpoint is not hit by every request.
+pub const FAILED_REFRESH_COOLDOWN_SECS: u64 = 10;
+
+const _: () = assert!(FAILED_REFRESH_COOLDOWN_SECS < REFRESH_COOLDOWN_SECS);
+
+/// How the last download attempt went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    /// Started and not finished (or never reported back).
+    Running,
+    Succeeded,
+    Failed,
+}
+
+/// The keys we hold and when we last tried to download them.
 #[derive(Default)]
 pub struct KeyCache {
     keys: HashMap<String, DecodingKey>,
-    refreshed_at: Option<u64>,
+    last_attempt: Option<(u64, Attempt)>,
 }
 
 impl KeyCache {
@@ -97,27 +113,71 @@ impl KeyCache {
         self.keys.get(kid).cloned()
     }
 
-    /// True when nothing was downloaded yet, or the last download is older than the cooldown.
+    pub fn has_keys(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// True when no download was attempted yet, or the last attempt is older than its cooldown.
     pub fn refresh_due(&self, now: u64) -> bool {
-        match self.refreshed_at {
+        match self.last_attempt {
             None => true,
-            // A clock that moved backwards must not block downloads.
-            Some(at) => now < at || now - at >= REFRESH_COOLDOWN_SECS,
+            Some((at, attempt)) => {
+                let cooldown = match attempt {
+                    Attempt::Succeeded => REFRESH_COOLDOWN_SECS,
+                    Attempt::Running | Attempt::Failed => FAILED_REFRESH_COOLDOWN_SECS,
+                };
+                // A clock that moved backwards must not block downloads.
+                now < at || now - at >= cooldown
+            }
         }
     }
 
+    /// Call this BEFORE downloading. Returns true when the caller should download;
+    /// the attempt is marked right away, so a request that arrives while the
+    /// download is still running (or a made-up `kid` after it failed) does not start another.
+    pub fn begin_refresh(&mut self, now: u64) -> bool {
+        if !self.refresh_due(now) {
+            return false;
+        }
+        self.last_attempt = Some((now, Attempt::Running));
+        true
+    }
+
     /// Replaces all keys (so a key Cloudflare retired stops working).
-    pub fn replace(&mut self, keys: HashMap<String, DecodingKey>, now: u64) {
+    pub fn record_success(&mut self, keys: HashMap<String, DecodingKey>, now: u64) {
         self.keys = keys;
-        self.refreshed_at = Some(now);
+        self.last_attempt = Some((now, Attempt::Succeeded));
+    }
+
+    /// Keeps the keys we hold and starts the short cooldown.
+    pub fn record_failure(&mut self, now: u64) {
+        self.last_attempt = Some((now, Attempt::Failed));
+    }
+}
+
+/// A `KeyCache` together with the team domain its keys came from.
+#[derive(Default)]
+pub struct DomainCache {
+    team_domain: String,
+    cache: KeyCache,
+}
+
+impl DomainCache {
+    /// The cache for `team_domain`. Keys held for a different domain are dropped:
+    /// they must never verify tokens for this one.
+    pub fn for_domain(&mut self, team_domain: &str) -> &mut KeyCache {
+        if self.team_domain != team_domain {
+            self.team_domain = team_domain.to_string();
+            self.cache = KeyCache::default();
+        }
+        &mut self.cache
     }
 }
 
 thread_local! {
     // A Workers isolate runs on one thread and serves many requests, so this
     // cache lives as long as the isolate. It is never borrowed across an `.await`.
-    // It assumes one team domain per Worker, which is how Daily Rock is deployed.
-    static CACHE: RefCell<KeyCache> = RefCell::new(KeyCache::default());
+    static CACHE: RefCell<DomainCache> = RefCell::new(DomainCache::default());
 }
 
 /// Downloads the keys from Cloudflare with the Workers `fetch`, and caches them in memory.
@@ -132,12 +192,38 @@ impl WorkersKeySource {
         }
     }
 
+    fn with_cache<T>(&self, f: impl FnOnce(&mut KeyCache) -> T) -> T {
+        CACHE.with(|cache| f(cache.borrow_mut().for_domain(&self.team_domain)))
+    }
+
     async fn download(&self) -> Result<(), KeyFetchError> {
-        let now = get_current_timestamp();
-        if !CACHE.with(|cache| cache.borrow().refresh_due(now)) {
-            return Ok(());
+        // Mark the attempt before the first `.await`, so concurrent requests and
+        // repeated failures do not each start their own download.
+        if !self.with_cache(|cache| cache.begin_refresh(get_current_timestamp())) {
+            // Skipped. With no keys at all the request cannot be checked: report that (503).
+            return if self.with_cache(|cache| cache.has_keys()) {
+                Ok(())
+            } else {
+                Err(KeyFetchError(
+                    "no signing keys yet; the last certs download failed or is still running"
+                        .to_string(),
+                ))
+            };
         }
 
+        match self.fetch_keys().await {
+            Ok(keys) => {
+                self.with_cache(|cache| cache.record_success(keys, get_current_timestamp()));
+                Ok(())
+            }
+            Err(error) => {
+                self.with_cache(|cache| cache.record_failure(get_current_timestamp()));
+                Err(error)
+            }
+        }
+    }
+
+    async fn fetch_keys(&self) -> Result<HashMap<String, DecodingKey>, KeyFetchError> {
         let url = format!("https://{}/cdn-cgi/access/certs", self.team_domain);
         let url = worker::Url::parse(&url)
             .map_err(|error| KeyFetchError(format!("bad certs URL {url}: {error}")))?;
@@ -156,15 +242,12 @@ impl WorkersKeySource {
             .await
             .map_err(|error| KeyFetchError(format!("certs response unreadable: {error}")))?;
 
-        let keys = parse_jwks(&body)?;
-        CACHE.with(|cache| cache.borrow_mut().replace(keys, now));
-        Ok(())
+        parse_jwks(&body)
     }
 }
-
 impl AccessKeySource for WorkersKeySource {
     fn key_for(&self, kid: &str) -> Option<DecodingKey> {
-        CACHE.with(|cache| cache.borrow().get(kid))
+        self.with_cache(|cache| cache.get(kid))
     }
 
     fn refresh(&self) -> KeyFuture<'_, Result<(), KeyFetchError>> {
@@ -255,20 +338,25 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    fn keys_of(kid: &str) -> HashMap<String, DecodingKey> {
+        parse_jwks(&certs_body(&[jwk(kid)])).unwrap()
+    }
+
     #[test]
     fn cache_starts_empty_and_is_due_for_a_download() {
         let cache = KeyCache::default();
         assert!(cache.get("kid-a").is_none());
+        assert!(!cache.has_keys());
         assert!(cache.refresh_due(0));
     }
 
     #[test]
-    fn cache_replace_swaps_all_keys_and_starts_the_cooldown() {
+    fn cache_replace_swaps_all_keys() {
         let mut cache = KeyCache::default();
-        cache.replace(parse_jwks(&certs_body(&[jwk("old")])).unwrap(), 1_000);
+        cache.record_success(keys_of("old"), 1_000);
         assert!(cache.get("old").is_some());
 
-        cache.replace(parse_jwks(&certs_body(&[jwk("new")])).unwrap(), 2_000);
+        cache.record_success(keys_of("new"), 2_000);
         assert!(
             cache.get("old").is_none(),
             "a retired key must stop working"
@@ -277,13 +365,66 @@ mod tests {
     }
 
     #[test]
-    fn cache_refresh_waits_for_the_cooldown() {
+    fn refresh_after_a_success_waits_for_the_long_cooldown() {
         let mut cache = KeyCache::default();
-        cache.replace(parse_jwks(&certs_body(&[jwk("a")])).unwrap(), 1_000);
+        cache.record_success(keys_of("a"), 1_000);
 
         assert!(!cache.refresh_due(1_000));
         assert!(!cache.refresh_due(1_000 + REFRESH_COOLDOWN_SECS - 1));
         assert!(cache.refresh_due(1_000 + REFRESH_COOLDOWN_SECS));
         assert!(cache.refresh_due(500), "clock moved backwards");
+    }
+
+    #[test]
+    fn refresh_after_a_failure_waits_for_the_short_cooldown() {
+        let mut cache = KeyCache::default();
+        assert!(cache.begin_refresh(1_000));
+        cache.record_failure(1_000);
+
+        assert!(!cache.refresh_due(1_000));
+        assert!(!cache.refresh_due(1_000 + FAILED_REFRESH_COOLDOWN_SECS - 1));
+        assert!(cache.refresh_due(1_000 + FAILED_REFRESH_COOLDOWN_SECS));
+    }
+
+    #[test]
+    fn a_failed_download_keeps_the_keys_we_already_hold() {
+        let mut cache = KeyCache::default();
+        cache.record_success(keys_of("a"), 1_000);
+        cache.record_failure(2_000);
+
+        assert!(cache.get("a").is_some());
+        assert!(cache.has_keys());
+    }
+
+    #[test]
+    fn begin_refresh_marks_the_attempt_so_a_second_one_is_skipped() {
+        let mut cache = KeyCache::default();
+
+        assert!(cache.begin_refresh(1_000), "first request downloads");
+        // The download has not finished yet: a concurrent request must not start another.
+        assert!(!cache.begin_refresh(1_000));
+        assert!(!cache.begin_refresh(1_000 + FAILED_REFRESH_COOLDOWN_SECS - 1));
+    }
+
+    #[test]
+    fn an_attempt_that_never_finished_does_not_block_downloads_forever() {
+        let mut cache = KeyCache::default();
+        assert!(cache.begin_refresh(1_000));
+
+        assert!(cache.begin_refresh(1_000 + FAILED_REFRESH_COOLDOWN_SECS));
+    }
+
+    #[test]
+    fn cache_for_another_team_domain_starts_empty() {
+        let mut store = DomainCache::default();
+        store
+            .for_domain("a.cloudflareaccess.com")
+            .record_success(keys_of("kid-a"), 1_000);
+        assert!(store.for_domain("a.cloudflareaccess.com").has_keys());
+
+        let other = store.for_domain("b.cloudflareaccess.com");
+        assert!(other.get("kid-a").is_none());
+        assert!(!other.has_keys());
+        assert!(other.refresh_due(1_001), "no cooldown carried over");
     }
 }
