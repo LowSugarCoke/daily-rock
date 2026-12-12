@@ -103,7 +103,7 @@ function putInCache(request, response) {
   var copy;
   try {
     copy = response.clone();
-  } catch (error) {
+  } catch {
     return Promise.resolve();
   }
   return caches.open(CACHE_VERSION).then(function (cache) {
