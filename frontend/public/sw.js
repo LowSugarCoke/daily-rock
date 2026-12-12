@@ -1,8 +1,10 @@
 /* Daily Rock service worker.
  *
  * Goals: fast startup (cache hashed build assets) and a usable offline shell.
- * Non-goals: offline writes. Only same-origin GET requests are ever handled;
- * /api/* and every non-GET request always goes straight to the network.
+ * Non-goals: offline writes and offline data. Only same-origin GET requests are
+ * ever handled; /api/* (history, ratings, daily selection) and every non-GET
+ * request always goes straight to the network, so the app's own refresh on
+ * visibilitychange can never be answered from a stale cache.
  *
  * Bump CACHE_VERSION to invalidate everything; old caches are removed on activate.
  */
@@ -10,6 +12,10 @@
 
 var CACHE_PREFIX = "daily-rock-";
 var CACHE_VERSION = CACHE_PREFIX + "v1";
+
+// Hashed assets from older deploys are never requested again, so without a cap
+// they would pile up under the same CACHE_VERSION. Oldest are dropped first.
+var MAX_STATIC_ENTRIES = 120;
 
 // Warmed on install (best-effort) so the first offline launch has a shell.
 var PRECACHE_URLS = [
@@ -55,6 +61,9 @@ function getStrategy(input) {
   if (input.mode === "navigate") {
     var normalized = path.length > 1 ? path.replace(/\/+$/, "") : path;
     if (PAGE_PATHS.indexOf(normalized) !== -1) return "network-first";
+    // /history/<ratingId>: ids are unknown ahead of time, so these are never
+    // precached; a page is only kept after it has been opened once.
+    if (/^\/history\/[^/]+$/.test(normalized)) return "network-first";
   }
 
   return "network-only";
@@ -69,11 +78,30 @@ function isCacheable(response) {
   );
 }
 
+// Keeps at most MAX_STATIC_ENTRIES /_next/static/ entries (cache.keys() is in
+// insertion order). Pages and icons are never evicted here.
+function trimStaticAssets(cache) {
+  return cache.keys().then(function (requests) {
+    var statics = requests.filter(function (r) {
+      return new URL(r.url).pathname.indexOf("/_next/static/") === 0;
+    });
+    return Promise.all(
+      statics
+        .slice(0, Math.max(0, statics.length - MAX_STATIC_ENTRIES))
+        .map(function (r) {
+          return cache.delete(r);
+        })
+    );
+  });
+}
+
 function putInCache(request, response) {
   if (!isCacheable(response)) return Promise.resolve();
   var copy = response.clone();
   return caches.open(CACHE_VERSION).then(function (cache) {
-    return cache.put(request, copy);
+    return cache.put(request, copy).then(function () {
+      return trimStaticAssets(cache);
+    });
   });
 }
 
@@ -190,6 +218,7 @@ if (typeof module !== "undefined" && module.exports) {
     CACHE_PREFIX: CACHE_PREFIX,
     CACHE_VERSION: CACHE_VERSION,
     PRECACHE_URLS: PRECACHE_URLS,
+    MAX_STATIC_ENTRIES: MAX_STATIC_ENTRIES,
     getStrategy: getStrategy,
   };
 }

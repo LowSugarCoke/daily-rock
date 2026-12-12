@@ -9,6 +9,7 @@ interface SwExports {
   CACHE_VERSION: string;
   CACHE_PREFIX: string;
   PRECACHE_URLS: string[];
+  MAX_STATIC_ENTRIES: number;
   getStrategy: (input: {
     url: string;
     method: string;
@@ -81,10 +82,24 @@ describe("sw.js getStrategy", () => {
     );
   });
 
+  test("navigations to a single history entry are network-first", () => {
+    expect(sw.getStrategy(req("/history/abc-123", { mode: "navigate" }))).toBe(
+      "network-first"
+    );
+    expect(sw.getStrategy(req("/history/abc-123/", { mode: "navigate" }))).toBe(
+      "network-first"
+    );
+  });
+
   test("other navigations and RSC / non-navigation fetches of pages are network-only", () => {
-    expect(sw.getStrategy(req("/history/abc", { mode: "navigate" }))).toBe(
+    expect(sw.getStrategy(req("/history/a/b", { mode: "navigate" }))).toBe(
       "network-only"
     );
+    expect(sw.getStrategy(req("/about", { mode: "navigate" }))).toBe(
+      "network-only"
+    );
+    expect(sw.getStrategy(req("/history/abc"))).toBe("network-only");
+    expect(sw.getStrategy(req("/history/abc?_rsc=1x2y"))).toBe("network-only");
     expect(sw.getStrategy(req("/history?_rsc=1x2y"))).toBe("network-only");
     expect(sw.getStrategy(req("/?_rsc=1x2y"))).toBe("network-only");
   });
@@ -106,6 +121,21 @@ describe("sw.js getStrategy", () => {
     expect(sw.getStrategy(req("/api/history?x=1", { mode: "navigate" }))).toBe(
       "network-only"
     );
+  });
+
+  test("never handles the API calls the app makes, in any request mode", () => {
+    for (const mode of ["cors", "same-origin", "no-cors", "navigate"]) {
+      for (const path of [
+        "/api/history",
+        "/api/history?refresh=1",
+        "/api/daily_selection",
+        "/api/ratings",
+        "/api/ratings/abc",
+        "/api",
+      ]) {
+        expect(sw.getStrategy(req(path, { mode }))).toBe("network-only");
+      }
+    }
   });
 
   test("never handles non-GET requests", () => {
@@ -179,6 +209,8 @@ describe("sw.js lifecycle", () => {
         put: async (r: unknown, res: Response) => {
           m.set(keyOf(r), res);
         },
+        keys: async () => [...m.keys()].map((url) => ({ url })),
+        delete: async (r: unknown) => m.delete(keyOf(r)),
         add: async (r: unknown) => {
           m.set(keyOf(r), new Response("precached"));
         },
@@ -234,6 +266,43 @@ describe("sw.js lifecycle", () => {
     expect(claim).toHaveBeenCalled();
   });
 
+  test("fetch handler leaves /api/history to the network", () => {
+    const { listeners } = loadSw(fakeCaches);
+    const respondWith = vi.fn();
+    listeners.fetch({
+      request: { url: `${ORIGIN}/api/history`, method: "GET", mode: "cors" },
+      respondWith,
+    });
+    expect(respondWith).not.toHaveBeenCalled();
+  });
+
+  test("history entries are not precached but are kept once opened", async () => {
+    const { sw, listeners } = loadSw(fakeCaches);
+    expect(sw.PRECACHE_URLS.some((u) => u.startsWith("/history/"))).toBe(false);
+
+    const request = {
+      url: `${ORIGIN}/history/abc-123`,
+      method: "GET",
+      mode: "navigate",
+    };
+    const fetchMock = vi.fn().mockResolvedValueOnce(basic("entry"));
+    vi.stubGlobal("fetch", fetchMock);
+    let responded: Promise<Response> | undefined;
+    listeners.fetch({
+      request,
+      respondWith: (p: Promise<Response>) => (responded = p),
+    });
+    expect(await (await responded!).text()).toBe("entry");
+
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    listeners.fetch({
+      request,
+      respondWith: (p: Promise<Response>) => (responded = p),
+    });
+    expect(await (await responded!).text()).toBe("entry");
+    vi.unstubAllGlobals();
+  });
+
   test("fetch handler ignores requests it must not touch", () => {
     const { listeners } = loadSw(fakeCaches);
     const respondWith = vi.fn();
@@ -274,6 +343,34 @@ describe("sw.js lifecycle", () => {
       respondWith: (p: Promise<Response>) => (responded = p),
     });
     expect(await (await responded!).text()).toBe("fresh");
+    vi.unstubAllGlobals();
+  });
+
+  test("keeps only the newest hashed assets and never evicts pages", async () => {
+    const { sw, listeners } = loadSw(fakeCaches);
+    const cache = store.set(sw.CACHE_VERSION, new Map()).get(sw.CACHE_VERSION)!;
+    cache.set(`${ORIGIN}/history`, new Response("page"));
+    for (let i = 0; i < sw.MAX_STATIC_ENTRIES; i++) {
+      cache.set(`${ORIGIN}/_next/static/chunks/old-${i}.js`, new Response("x"));
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(basic("new")));
+    let responded: Promise<Response> | undefined;
+    listeners.fetch({
+      request: {
+        url: `${ORIGIN}/_next/static/chunks/new.js`,
+        method: "GET",
+        mode: "no-cors",
+      },
+      respondWith: (p: Promise<Response>) => (responded = p),
+    });
+    await responded;
+    const urls = [...cache.keys()];
+    expect(urls).toContain(`${ORIGIN}/history`);
+    expect(urls).toContain(`${ORIGIN}/_next/static/chunks/new.js`);
+    expect(urls).not.toContain(`${ORIGIN}/_next/static/chunks/old-0.js`);
+    expect(urls.filter((u) => u.includes("/_next/static/"))).toHaveLength(
+      sw.MAX_STATIC_ENTRIES
+    );
     vi.unstubAllGlobals();
   });
 
