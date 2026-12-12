@@ -1,0 +1,7 @@
+# Cloudflare Workers static assets headers (served from the Worker's assets
+# directory; not used by `next dev`, which sets the same header in next.config.ts).
+#
+# The service worker script must never come from the HTTP cache, or a new
+# deploy could take up to 24h to be noticed by browsers.
+/sw.js
+  Cache-Control: no-cache, no-store, must-revalidate

@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest";
-import manifest from "./manifest";
+import manifest, { dynamic } from "./manifest";
 
 describe("web app manifest", () => {
+  test("is generated at build time so the static export can include it", () => {
+    expect(dynamic).toBe("force-static");
+  });
+
   test("makes the app installable to the home screen", () => {
     const m = manifest();
 

@@ -132,10 +132,14 @@ describe("sw.js getStrategy", () => {
   });
 
   test("navigations to a single history entry are network-first", () => {
-    expect(sw.getStrategy(req("/history/abc-123", { mode: "navigate" }))).toBe(
-      "network-first"
-    );
-    expect(sw.getStrategy(req("/history/abc-123/", { mode: "navigate" }))).toBe(
+    expect(
+      sw.getStrategy(req("/history/entry?id=abc-123", { mode: "navigate" }))
+    ).toBe("network-first");
+    expect(
+      sw.getStrategy(req("/history/entry/?id=abc-123", { mode: "navigate" }))
+    ).toBe("network-first");
+    // Opened without an id (or with any other query): the same static page.
+    expect(sw.getStrategy(req("/history/entry", { mode: "navigate" }))).toBe(
       "network-first"
     );
   });
@@ -144,11 +148,20 @@ describe("sw.js getStrategy", () => {
     expect(sw.getStrategy(req("/history/a/b", { mode: "navigate" }))).toBe(
       "network-only"
     );
+    // The old /history/<ratingId> route no longer exists.
+    expect(sw.getStrategy(req("/history/abc-123", { mode: "navigate" }))).toBe(
+      "network-only"
+    );
+    expect(
+      sw.getStrategy(req("/history/entry/extra", { mode: "navigate" }))
+    ).toBe("network-only");
     expect(sw.getStrategy(req("/about", { mode: "navigate" }))).toBe(
       "network-only"
     );
-    expect(sw.getStrategy(req("/history/abc"))).toBe("network-only");
-    expect(sw.getStrategy(req("/history/abc?_rsc=1x2y"))).toBe("network-only");
+    expect(sw.getStrategy(req("/history/entry?id=abc"))).toBe("network-only");
+    expect(sw.getStrategy(req("/history/entry?id=abc&_rsc=1x2y"))).toBe(
+      "network-only"
+    );
     expect(sw.getStrategy(req("/history?_rsc=1x2y"))).toBe("network-only");
     expect(sw.getStrategy(req("/?_rsc=1x2y"))).toBe("network-only");
   });
@@ -347,7 +360,7 @@ describe("sw.js lifecycle", () => {
     expect(sw.PRECACHE_URLS.some((u) => u.startsWith("/history/"))).toBe(false);
 
     const request = {
-      url: `${ORIGIN}/history/abc-123`,
+      url: `${ORIGIN}/history/entry?id=abc-123`,
       method: "GET",
       mode: "navigate",
     };
@@ -360,6 +373,15 @@ describe("sw.js lifecycle", () => {
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     const offline = dispatchFetch(listeners, request);
     expect(await (await offline.responded!).text()).toBe("entry");
+
+    // Entries are cached per id: another one that was never opened is not served.
+    const otherError = new TypeError("offline");
+    fetchMock.mockRejectedValueOnce(otherError);
+    const other = dispatchFetch(listeners, {
+      ...request,
+      url: `${ORIGIN}/history/entry?id=never-opened`,
+    });
+    await expect(other.responded).rejects.toBe(otherError);
     vi.unstubAllGlobals();
   });
 
@@ -491,7 +513,10 @@ describe("sw.js lifecycle", () => {
     const strategies: [string, { url: string; mode: string }][] = [
       ["network-first", { url: `${ORIGIN}/history`, mode: "navigate" }],
       ["cache-first", { url: `${ORIGIN}/_next/static/a.js`, mode: "no-cors" }],
-      ["stale-while-revalidate", { url: `${ORIGIN}/icon-192.png`, mode: "no-cors" }],
+      [
+        "stale-while-revalidate",
+        { url: `${ORIGIN}/icon-192.png`, mode: "no-cors" },
+      ],
     ];
 
     for (const [strategy, target] of strategies) {
@@ -644,7 +669,10 @@ describe("sw.js lifecycle", () => {
       const { sw, listeners } = loadSw(fakeCaches);
       const old = basic("old icon");
       store.set(sw.CACHE_VERSION, new Map([[url, old]]));
-      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockRejectedValue(new TypeError("offline"))
+      );
       const { responded, settled } = dispatchFetch(listeners, request);
       expect(await responded).toBe(old);
       await expect(settled()).resolves.toBeDefined();

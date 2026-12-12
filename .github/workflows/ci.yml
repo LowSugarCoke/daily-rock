@@ -83,7 +83,9 @@ jobs:
           cd ../backend
           worker-build --release
 
-      # The E2E backend (`wrangler dev`, started by Playwright) reads backend/.dev.vars.
+      # E2E tests what ships: Playwright starts one `wrangler dev` that serves the
+      # static export built above (frontend/out) and the API on port 3001, like the
+      # deployed Worker. It reads backend/.dev.vars.
       # Without ACCESS_DISABLED=true the API fails closed, because CI has no Cloudflare Access.
       - name: Disable Cloudflare Access for the E2E backend
         run: echo "ACCESS_DISABLED=true" > ../backend/.dev.vars

@@ -28,9 +28,11 @@ var SHELL_ASSETS = [
   "/favicon.ico",
 ];
 
-// A single History entry, /history/<ratingId>. Ids are unknown ahead of time,
-// so these are never precached; a page is only kept after it has been opened.
-var HISTORY_ENTRY_PATTERN = /^\/history\/[^/]+$/;
+// A single History entry, /history/entry?id=<ratingId>: one static page whose
+// content depends on the query string. Ids are unknown ahead of time, so
+// these are never precached; each entry (cached per full URL, query included)
+// is only kept after it has been opened.
+var HISTORY_ENTRY_PATH = "/history/entry";
 
 // Warmed on install (best-effort) so the first offline launch has a shell.
 var PRECACHE_URLS = SHELL_PAGES.concat(SHELL_ASSETS);
@@ -59,7 +61,7 @@ function getStrategy(input) {
   if (input.mode === "navigate") {
     var normalized = path.length > 1 ? path.replace(/\/+$/, "") : path;
     if (SHELL_PAGES.indexOf(normalized) !== -1) return "network-first";
-    if (HISTORY_ENTRY_PATTERN.test(normalized)) return "network-first";
+    if (normalized === HISTORY_ENTRY_PATH) return "network-first";
   }
 
   return "network-only";

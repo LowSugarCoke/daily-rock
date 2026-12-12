@@ -336,7 +336,7 @@ describe("HistoryPage", () => {
     const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
     expect(within(row).getByRole("link")).toHaveAttribute(
       "href",
-      "/history/r3"
+      "/history/entry?id=r3"
     );
   });
 });

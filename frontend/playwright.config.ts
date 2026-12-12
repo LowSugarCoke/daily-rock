@@ -1,6 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// Port the app is served on. Override with E2E_PORT if 3001 is taken.
+const port = Number(process.env.E2E_PORT ?? 3001);
+
 /**
+ * CI tests what ships: `npm run build` produces the static export in out/, and
+ * one `wrangler dev` serves it together with the API on a single origin, like
+ * the deployed Worker (see docs/adr/0007-single-worker-static-export.md).
+ *
+ * Locally, `wrangler dev` (API on :8787) and `next dev` (the app on :3001,
+ * proxying /api to :8787) are started, so changes show up without a build.
+ *
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
@@ -18,7 +28,7 @@ export default defineConfig({
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     /* Base URL to use in actions like `await page.goto('/')`. */
-    baseURL: "http://localhost:3001",
+    baseURL: `http://localhost:${port}`,
 
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: "on-first-retry",
@@ -33,21 +43,30 @@ export default defineConfig({
     },
   ],
 
-  /* Run local dev servers before starting the tests */
-  webServer: [
-    {
-      command: "npx wrangler dev --cwd ../backend",
-      port: 8787,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120000,
-    },
-    {
-      command: process.env.CI
-        ? "npm run start -- -p 3001"
-        : "npm run dev -- -p 3001",
-      port: 3001,
-      reuseExistingServer: !process.env.CI,
-      timeout: 120000,
-    },
-  ],
+  /* Run the servers before starting the tests */
+  webServer: process.env.CI
+    ? [
+        {
+          // frontend/out is built by `npm run build`. Wrangler resolves --assets
+          // against the --cwd directory (backend/), hence ../frontend/out.
+          command: `npx wrangler dev --cwd ../backend --assets ../frontend/out --port ${port}`,
+          port,
+          reuseExistingServer: false,
+          timeout: 120000,
+        },
+      ]
+    : [
+        {
+          command: "npx wrangler dev --cwd ../backend",
+          port: 8787,
+          reuseExistingServer: true,
+          timeout: 120000,
+        },
+        {
+          command: `npm run dev -- -p ${port}`,
+          port,
+          reuseExistingServer: true,
+          timeout: 120000,
+        },
+      ],
 });
