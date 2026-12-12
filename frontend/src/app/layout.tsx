@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Caveat } from "next/font/google";
 import AppShell from "@/components/AppShell";
+import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 // Handwriting, used only for the listening notes.
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={caveat.variable}>
       <body>
         <AppShell>{children}</AppShell>
+        <ServiceWorkerRegister />
       </body>
     </html>
   );

@@ -47,7 +47,7 @@ Only the owner may read or write data. Cloudflare Access sits in front of the ap
 | Cloudflare's public keys cannot be downloaded | `503` (the cause is logged) |
 | Variables below missing | `500` (logged) |
 
-The backend downloads Cloudflare's public keys from `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` on the first request that needs them, keeps them in memory, and downloads them again (at most every 30 seconds) when a token names a key it does not know.
+The backend downloads Cloudflare's public keys from `https://<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` on the first request that needs them, keeps them in memory, and downloads them again when a token names a key it does not know (at most once every 30 seconds after a successful download, or every 10 seconds after a failed one).
 
 ### Variables
 
@@ -64,6 +64,10 @@ The two `ACCESS_*` values are deliberately not in `wrangler.toml`: until the own
 - **Without the check** (default for development): `cp backend/.dev.vars.example backend/.dev.vars`, which contains `ACCESS_DISABLED=true`. `.dev.vars` is git-ignored and wrangler never deploys it.
 - **With the check**: remove `ACCESS_DISABLED` from `.dev.vars` and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Requests then need a real token, so use this only to confirm the setup; calling the API without one answers `401`.
 - **CI** writes `ACCESS_DISABLED=true` into `backend/.dev.vars` before the E2E backend starts.
+
+## Service Worker
+
+Production builds register a small hand-written service worker (`frontend/public/sw.js`) that caches the app shell and static assets. It never touches `/api/*` and is not registered under `npm run dev`.
 
 ## Running Tests
 
