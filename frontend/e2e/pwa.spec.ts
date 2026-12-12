@@ -43,11 +43,16 @@ test.describe("PWA", () => {
   }) => {
     await page.goto("/");
 
-    const state = await page.evaluate(async () => {
-      const reg = await navigator.serviceWorker.ready;
-      return reg.active?.state ?? null;
-    });
-    expect(state).toBe("activated");
+    // `ready` resolves once there is an active worker, which can still be
+    // "activating" at that moment, so wait for the state to settle.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const reg = await navigator.serviceWorker.ready;
+          return reg.active?.state ?? null;
+        })
+      )
+      .toBe("activated");
 
     await expect
       .poll(async () =>
