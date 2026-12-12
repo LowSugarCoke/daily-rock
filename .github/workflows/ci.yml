@@ -83,6 +83,11 @@ jobs:
           cd ../backend
           worker-build --release
 
+      # The E2E backend (`wrangler dev`, started by Playwright) reads backend/.dev.vars.
+      # Without ACCESS_DISABLED=true the API fails closed, because CI has no Cloudflare Access.
+      - name: Disable Cloudflare Access for the E2E backend
+        run: echo "ACCESS_DISABLED=true" > ../backend/.dev.vars
+
       - name: Apply D1 migrations locally (for E2E backend)
         run: npx wrangler d1 migrations apply DB --local --cwd ../backend
 

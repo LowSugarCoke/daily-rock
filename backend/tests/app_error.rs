@@ -1,4 +1,5 @@
 use axum_test::TestServer;
+use backend::access::mode::AccessMode;
 use backend::{
     app, app_with_store,
     store::{FailingStore, StoreOp},
@@ -20,25 +21,25 @@ fn assert_store_error(response: axum_test::TestResponse) {
 
 #[tokio::test]
 async fn app_error_progress_store_failure() {
-    let server = TestServer::new(app_with_store(unavailable_store()));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(server.get("/api/progress").await);
 }
 
 #[tokio::test]
 async fn app_error_daily_selection_store_failure() {
-    let server = TestServer::new(app_with_store(unavailable_store()));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(server.get("/api/daily_selection").await);
 }
 
 #[tokio::test]
 async fn app_error_history_store_failure() {
-    let server = TestServer::new(app_with_store(unavailable_store()));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(server.get("/api/history").await);
 }
 
 #[tokio::test]
 async fn app_error_submit_store_failure() {
-    let server = TestServer::new(app_with_store(unavailable_store()));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(
         server
             .post("/api/ratings")
@@ -53,7 +54,7 @@ async fn app_error_submit_store_failure() {
 async fn app_error_submit_save_failure() {
     // Today's song passes the rating checks, then the write itself fails.
     let store = FailingStore::new().failing(StoreOp::SaveRating, "D1 query failed: private-db");
-    let server = TestServer::new(app_with_store(Arc::new(store)));
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
     assert_store_error(
         server
             .post("/api/ratings")
@@ -68,7 +69,7 @@ async fn app_error_submit_save_failure() {
 async fn app_error_submit_rating_lookup_failure() {
     // Song 2 isn't today's song, so the handler has to ask whether it was rated before.
     let store = FailingStore::new().failing(StoreOp::HasRating, "D1 query failed: private-db");
-    let server = TestServer::new(app_with_store(Arc::new(store)));
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
     assert_store_error(
         server
             .post("/api/ratings")
@@ -81,7 +82,7 @@ async fn app_error_submit_rating_lookup_failure() {
 
 #[tokio::test]
 async fn app_error_update_store_failure() {
-    let server = TestServer::new(app_with_store(unavailable_store()));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(
         server
             .put("/api/ratings/r1")

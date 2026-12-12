@@ -9,6 +9,14 @@ use axum::{
 pub enum AppError {
     BadRequest(String),
     NotFound(String),
+    /// The request has no valid Cloudflare Access token. Carries no details.
+    Unauthorized,
+    /// A service the request depends on is down (for example Cloudflare's public keys).
+    /// The cause is logged, never returned.
+    Unavailable(String),
+    /// The Worker's variables are missing or wrong (for example the Access settings).
+    /// The reason is logged, never returned.
+    Misconfigured(String),
     Internal(worker::Error),
 }
 
@@ -21,15 +29,32 @@ impl From<worker::Error> for AppError {
 
 /// Converts application errors into JSON string responses.
 /// Bad requests and missing resources retain their messages with status 400 or 404.
-/// Internal errors return status 500 and a fixed message without exposing store details;
-/// the underlying error is logged on the server instead.
+/// Unauthorized answers 401 "Unauthorized" and never says why the token was refused.
+/// Internal and misconfiguration errors return status 500 and unavailable services status 503,
+/// all with a fixed message without exposing details; the underlying cause is logged on the
+/// server instead.
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, message),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized".to_string()),
+            Self::Unavailable(cause) => {
+                log_error("Service unavailable", &cause);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Service temporarily unavailable. Please try again.".to_string(),
+                )
+            }
+            Self::Misconfigured(reason) => {
+                log_error("Access misconfigured", &reason);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Something went wrong. Please try again.".to_string(),
+                )
+            }
             Self::Internal(error) => {
-                log_internal_error(&error);
+                log_error("Internal error", &error);
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Something went wrong. Please try again.".to_string(),
@@ -41,12 +66,12 @@ impl IntoResponse for AppError {
     }
 }
 
-/// Records the real cause of an internal error in the Worker log (or stderr outside the Worker).
-fn log_internal_error(error: &worker::Error) {
+/// Records the real cause of an error in the Worker log (or stderr outside the Worker).
+pub fn log_error(label: &str, cause: &dyn std::fmt::Display) {
     #[cfg(target_arch = "wasm32")]
-    worker::console_error!("Internal error: {error}");
+    worker::console_error!("{label}: {cause}");
     #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("Internal error: {error}");
+    eprintln!("{label}: {cause}");
 }
 
 #[cfg(test)]
@@ -79,6 +104,36 @@ mod tests {
             AppError::NotFound("Rating not found".to_string()),
             StatusCode::NOT_FOUND,
             "Rating not found",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn app_error_unauthorized_is_a_plain_401() {
+        assert_response(
+            AppError::Unauthorized,
+            StatusCode::UNAUTHORIZED,
+            "Unauthorized",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn app_error_unavailable_hides_the_cause() {
+        assert_response(
+            AppError::Unavailable("certs request answered status 502".to_string()),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Service temporarily unavailable. Please try again.",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn app_error_misconfigured_is_a_500_that_hides_the_reason() {
+        assert_response(
+            AppError::Misconfigured("ACCESS_AUD is missing (private detail)".to_string()),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong. Please try again.",
         )
         .await;
     }

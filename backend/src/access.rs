@@ -3,12 +3,25 @@
 //! Cloudflare Access sits in front of the app. After you sign in, it adds a
 //! signed token (a JWT) to every request in the `Cf-Access-Jwt-Assertion`
 //! header. The backend checks that token before trusting the request.
+//!
+//! - this file checks one token against one key (`verify_access`);
+//! - `keys` finds and caches Cloudflare's public keys;
+//! - `mode` chooses, from the Worker's variables, whether the check runs;
+//! - `middleware` runs the check on every API request.
+
+pub mod keys;
+pub mod middleware;
+pub mod mode;
+
+#[cfg(test)]
+pub mod test_support;
 
 use axum::http::HeaderMap;
 use jsonwebtoken::{decode, errors::ErrorKind, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 
 /// Which Cloudflare Access application the token must come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessConfig {
     /// The team domain, for example `dailyrock.cloudflareaccess.com`.
     pub team_domain: String,
@@ -33,6 +46,14 @@ struct AccessClaims {
     email: String,
 }
 
+/// The raw Access token in `headers`, or `MissingToken` when there is none.
+pub fn access_token(headers: &HeaderMap) -> Result<&str, AccessError> {
+    headers
+        .get("cf-access-jwt-assertion")
+        .and_then(|value| value.to_str().ok())
+        .ok_or(AccessError::MissingToken)
+}
+
 /// Checks the Access token in `headers` against `key` and `config`, and
 /// returns the signed-in email.
 pub fn verify_access(
@@ -40,10 +61,7 @@ pub fn verify_access(
     key: &DecodingKey,
     config: &AccessConfig,
 ) -> Result<String, AccessError> {
-    let token = headers
-        .get("cf-access-jwt-assertion")
-        .and_then(|value| value.to_str().ok())
-        .ok_or(AccessError::MissingToken)?;
+    let token = access_token(headers)?;
 
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_audience(&[&config.audience]);
