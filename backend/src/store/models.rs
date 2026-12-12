@@ -8,18 +8,13 @@ pub struct Song {
     pub era: String,
     pub genre_tags: Vec<String>,
     pub youtube_id: String,
+    pub album: String,
+    pub year: u16,
+    pub cover_url: String,
+    pub cover_color: String,
 }
 
-// TODO: Define your `Rating` struct here.
-// It needs to be serializable/deserializable, cloneable, and comparable.
-// Fields:
-// - id: String
-// - daily_selection_id: String
-// - rating: u8 (1 to 5)
-// - note: Option<String>
-// - timestamp: Option<String>
-//
-// Hint: C++ analogy for Option<T> is std::optional<T>. Use `pub` on fields.
+/// A rating from 1 to 5 stars, with an optional note, for one daily selection.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Rating {
     pub id: String,
@@ -38,6 +33,10 @@ pub struct HistoryItem {
     pub era: String,
     pub genre_tags: Vec<String>,
     pub youtube_id: String,
+    pub album: String,
+    pub year: u16,
+    pub cover_url: String,
+    pub cover_color: String,
     pub rating: u8,
     pub note: Option<String>,
     pub timestamp: String,

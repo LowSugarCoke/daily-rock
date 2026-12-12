@@ -1,7 +1,7 @@
 # 0005: Rust Practice vs. AFK-Agent Ticket Routing
 
 ## Status
-Accepted
+Superseded by [0006: Remove the Rust Practice Workflow](0006-remove-rust-practice.md)
 
 ## Context
 `GEMINI.md` defines two different roles for AI on this codebase: on Rust/backend, the AI is a test author and solution verifier only — it writes tests, hides the correct implementation in `docs/solutions/`, and leaves a stub + hints in the active file so the human (a C++ developer learning Rust) writes the real implementation. On frontend, the AI is a full developer — it writes both tests and the complete implementation.

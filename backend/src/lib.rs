@@ -1,12 +1,16 @@
 use axum::{
-    routing::{get, post},
+    routing::{get, post, put},
     Router,
 };
 use std::sync::Arc;
 use tower_service::Service;
 use worker::*;
 
+pub mod access;
+pub mod errors;
 pub mod handlers;
+pub mod progress;
+pub mod rating;
 pub mod store;
 
 #[derive(Clone)]
@@ -27,6 +31,8 @@ pub fn app_with_store(store: Arc<dyn store::SongStore + Send + Sync>) -> Router 
         )
         .route("/api/ratings", post(handlers::submit_rating))
         .route("/api/history", get(handlers::get_listening_history))
+        .route("/api/progress", get(handlers::get_progress))
+        .route("/api/ratings/{id}", put(handlers::update_rating))
         .with_state(state)
 }
 
@@ -115,6 +121,10 @@ mod tests {
         assert_eq!(body.era, "1950s");
         assert_eq!(body.genre_tags, vec!["Rock 'n' Roll".to_string()]);
         assert_eq!(body.youtube_id, "T38v3-SSGcM");
+        assert_eq!(body.album, "Berry Is On Top");
+        assert_eq!(body.year, 1958);
+        assert!(body.cover_url.starts_with("https://"));
+        assert_eq!(body.cover_color, "#eda273");
     }
 
     #[tokio::test]
@@ -300,5 +310,309 @@ mod tests {
         let history_genre: Vec<store::HistoryItem> = response_genre.json();
         assert_eq!(history_genre.len(), 1);
         assert_eq!(history_genre[0].song_id, "2");
+    }
+
+    #[tokio::test]
+    async fn test_history_artist_and_genre_filters_ignore_ascii_case() {
+        let server = TestServer::new(app());
+        rate_current_selection(&server).await;
+        server
+            .post("/api/ratings")
+            .json(&handlers::CreateRatingRequest {
+                daily_selection_id: "2".to_string(),
+                rating: 4,
+                note: None,
+            })
+            .await
+            .assert_status(axum::http::StatusCode::CREATED);
+
+        for (name, value) in [("artist", "led zeppelin"), ("genre", "HARD ROCK")] {
+            let response = server
+                .get("/api/history")
+                .add_query_param(name, value)
+                .await;
+            response.assert_status_ok();
+            let history: Vec<store::HistoryItem> = response.json();
+            assert_eq!(history.len(), 1, "{name}={value}");
+            assert_eq!(history[0].song_id, "2");
+        }
+
+        // The era filter stays exact, like the D1 `=` comparison.
+        let response = server
+            .get("/api/history")
+            .add_query_param("era", "1960S")
+            .await;
+        let history: Vec<store::HistoryItem> = response.json();
+        assert!(history.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_get_progress_counts_rated_songs() {
+        let server = TestServer::new(app());
+
+        let response = server.get("/api/progress").await;
+        response.assert_status_ok();
+        let body: Vec<progress::EraProgress> = response.json();
+        assert_eq!(body.len(), 3);
+        assert!(body.iter().all(|p| p.listened == 0 && p.total == 1));
+
+        // Songs unlock one at a time, so rating song 3 takes songs 1 and 2 first.
+        for id in ["1", "2", "3"] {
+            server
+                .post("/api/ratings")
+                .json(&serde_json::json!({ "daily_selection_id": id, "rating": 5 }))
+                .await
+                .assert_status(http::StatusCode::CREATED);
+        }
+
+        let body: Vec<progress::EraProgress> = server.get("/api/progress").await.json();
+        assert_eq!(body[2].era, "1970s");
+        assert_eq!(body[2].listened, 1);
+        assert_eq!(body[0].listened, 1);
+        assert_eq!(body[1].listened, 1);
+    }
+
+    /// Rates the current daily selection with 4 stars and returns its id.
+    async fn rate_current_selection(server: &TestServer) -> String {
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": current.id, "rating": 4 }))
+            .await
+            .assert_status(http::StatusCode::CREATED);
+        current.id
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_accepts_the_current_daily_selection() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "1", "rating": 4 }))
+            .await;
+
+        response.assert_status(http::StatusCode::CREATED);
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].song_id, "1");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_a_future_song() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "3", "rating": 5 }))
+            .await;
+
+        response.assert_status(http::StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<String>(), "Only today's song can be rated");
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert!(history.is_empty());
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "1");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_an_unknown_song() {
+        let server = TestServer::new(app());
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "no-such-song", "rating": 5 }))
+            .await;
+
+        response.assert_status(http::StatusCode::BAD_REQUEST);
+        assert_eq!(response.json::<String>(), "Only today's song can be rated");
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert!(history.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_again_updates_an_already_rated_song() {
+        let server = TestServer::new(app());
+        rate_first_song(&server).await;
+        // Song 1 is no longer the daily selection, but it keeps its rating.
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "2");
+
+        let response = server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "1", "rating": 2, "note": "Second thoughts" }))
+            .await;
+
+        response.assert_status(http::StatusCode::CREATED);
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].song_id, "1");
+        assert_eq!(history[0].rating, 2);
+        assert_eq!(history[0].note.as_deref(), Some("Second thoughts"));
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "2");
+    }
+
+    #[tokio::test]
+    async fn test_submit_rating_rejects_every_song_once_all_are_rated() {
+        let server = TestServer::new(app());
+        for id in ["1", "2", "3"] {
+            server
+                .post("/api/ratings")
+                .json(&serde_json::json!({ "daily_selection_id": id, "rating": 3 }))
+                .await
+                .assert_status(http::StatusCode::CREATED);
+        }
+        server
+            .get("/api/daily_selection")
+            .await
+            .assert_status(http::StatusCode::NOT_FOUND);
+
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "4", "rating": 3 }))
+            .await
+            .assert_status(http::StatusCode::BAD_REQUEST);
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({ "daily_selection_id": "2", "rating": 1 }))
+            .await
+            .assert_status(http::StatusCode::CREATED);
+    }
+
+    /// Rates song 1 (5 stars, with a note) and returns the new rating's id from the history.
+    async fn rate_first_song(server: &TestServer) -> String {
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "1",
+                "rating": 5,
+                "note": "First listen"
+            }))
+            .await
+            .assert_status(http::StatusCode::CREATED);
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        history[0].rating_id.clone()
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_changes_score_and_note() {
+        let server = TestServer::new(app());
+        let rating_id = rate_first_song(&server).await;
+
+        server
+            .put(&format!("/api/ratings/{rating_id}"))
+            .json(&serde_json::json!({ "rating": 3, "note": "Better on the second listen" }))
+            .await
+            .assert_status_ok();
+
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].rating_id, rating_id);
+        assert_eq!(history[0].rating, 3);
+        assert_eq!(
+            history[0].note.as_deref(),
+            Some("Better on the second listen")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_keeps_fields_left_out() {
+        let server = TestServer::new(app());
+        let rating_id = rate_first_song(&server).await;
+        let url = format!("/api/ratings/{rating_id}");
+
+        server
+            .put(&url)
+            .json(&serde_json::json!({ "note": "Only the note changes" }))
+            .await
+            .assert_status_ok();
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history[0].rating, 5);
+        assert_eq!(history[0].note.as_deref(), Some("Only the note changes"));
+
+        server
+            .put(&url)
+            .json(&serde_json::json!({ "rating": 2 }))
+            .await
+            .assert_status_ok();
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history[0].rating, 2);
+        assert_eq!(history[0].note.as_deref(), Some("Only the note changes"));
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_empty_note_removes_it() {
+        let server = TestServer::new(app());
+        let rating_id = rate_first_song(&server).await;
+
+        server
+            .put(&format!("/api/ratings/{rating_id}"))
+            .json(&serde_json::json!({ "note": "" }))
+            .await
+            .assert_status_ok();
+
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history[0].rating, 5);
+        assert_eq!(history[0].note, None);
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_unknown_id_is_not_found() {
+        let server = TestServer::new(app());
+        rate_first_song(&server).await;
+
+        server
+            .put("/api/ratings/r_does_not_exist")
+            .json(&serde_json::json!({ "rating": 3 }))
+            .await
+            .assert_status(http::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_rejects_invalid_input_without_saving() {
+        let server = TestServer::new(app());
+        let rating_id = rate_first_song(&server).await;
+        let url = format!("/api/ratings/{rating_id}");
+
+        let bad_bodies = [
+            serde_json::json!({}),
+            serde_json::json!({ "rating": 0 }),
+            serde_json::json!({ "rating": 6, "note": "Rating is out of range" }),
+            serde_json::json!({ "rating": 4, "note": "樂".repeat(1025) }),
+        ];
+        for body in &bad_bodies {
+            server
+                .put(&url)
+                .json(body)
+                .await
+                .assert_status(http::StatusCode::BAD_REQUEST);
+        }
+        server
+            .put(&format!("/api/ratings/{}", "a".repeat(65)))
+            .json(&serde_json::json!({ "rating": 3 }))
+            .await
+            .assert_status(http::StatusCode::BAD_REQUEST);
+
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history[0].rating, 5);
+        assert_eq!(history[0].note.as_deref(), Some("First listen"));
+    }
+
+    #[tokio::test]
+    async fn test_update_rating_does_not_change_daily_selection() {
+        let server = TestServer::new(app());
+        let rating_id = rate_first_song(&server).await;
+
+        server
+            .put(&format!("/api/ratings/{rating_id}"))
+            .json(&serde_json::json!({ "rating": 1 }))
+            .await
+            .assert_status_ok();
+
+        let current: store::Song = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.id, "2");
+        let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
+        assert_eq!(history.len(), 1);
     }
 }

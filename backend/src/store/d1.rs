@@ -1,6 +1,7 @@
 use super::models::{HistoryItem, HistoryQuery, Rating, Song};
 use super::SongStore;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use worker::send::SendFuture;
@@ -13,6 +14,10 @@ pub struct D1Song {
     pub era: String,
     pub genre_tags: String, // Stored as a JSON-serialized array in SQLite/D1
     pub youtube_id: String,
+    pub album: String,
+    pub year: u16,
+    pub cover_url: String,
+    pub cover_color: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -24,9 +29,73 @@ pub struct D1HistoryItem {
     pub era: String,
     pub genre_tags: String, // stored as JSON array string
     pub youtube_id: String,
+    pub album: String,
+    pub year: u16,
+    pub cover_url: String,
+    pub cover_color: String,
     pub rating: u8,
     pub note: Option<String>,
     pub timestamp: String,
+}
+
+/// The song columns shared by every query that returns a song, after `s.id`. D1 rows
+/// deserialize into `D1Song` and `D1HistoryItem`, so these names must match their fields.
+macro_rules! song_detail_columns {
+    () => {
+        "s.title, s.artist, s.era, s.genre_tags, s.youtube_id, s.album, s.year, s.cover_url, s.cover_color"
+    };
+}
+
+/// Column list for a `songs s` row, in `D1Song` field order.
+const SONG_COLUMNS: &str = concat!("s.id, ", song_detail_columns!());
+
+#[derive(Debug, Deserialize)]
+struct D1RatedId {
+    daily_selection_id: String,
+}
+
+/// Reads the JSON array of genre tags stored in a `genre_tags` column.
+/// A malformed value reads as no tags rather than failing the whole query.
+fn parse_genre_tags(genre_tags: &str) -> Vec<String> {
+    serde_json::from_str(genre_tags).unwrap_or_default()
+}
+
+impl From<D1Song> for Song {
+    fn from(song: D1Song) -> Self {
+        Self {
+            id: song.id,
+            title: song.title,
+            artist: song.artist,
+            era: song.era,
+            genre_tags: parse_genre_tags(&song.genre_tags),
+            youtube_id: song.youtube_id,
+            album: song.album,
+            year: song.year,
+            cover_url: song.cover_url,
+            cover_color: song.cover_color,
+        }
+    }
+}
+
+impl From<D1HistoryItem> for HistoryItem {
+    fn from(item: D1HistoryItem) -> Self {
+        Self {
+            rating_id: item.rating_id,
+            song_id: item.song_id,
+            title: item.title,
+            artist: item.artist,
+            era: item.era,
+            genre_tags: parse_genre_tags(&item.genre_tags),
+            youtube_id: item.youtube_id,
+            album: item.album,
+            year: item.year,
+            cover_url: item.cover_url,
+            cover_color: item.cover_color,
+            rating: item.rating,
+            note: item.note,
+            timestamp: item.timestamp,
+        }
+    }
 }
 
 pub struct D1SongStore {
@@ -39,29 +108,23 @@ impl D1SongStore {
     }
 
     // A helper method that performs the D1 database query and deserializes the fields.
-    async fn fetch_daily_selection(&self) -> Option<Song> {
-        let statement = self.db.prepare(
-            "SELECT s.id, s.title, s.artist, s.era, s.genre_tags, s.youtube_id \
+    // A query failure is an `Err`; `Ok(None)` means every song has been rated.
+    async fn fetch_daily_selection(&self) -> worker::Result<Option<Song>> {
+        let statement = self.db.prepare(format!(
+            "SELECT {SONG_COLUMNS} \
              FROM songs s \
              LEFT JOIN ratings r ON s.id = r.daily_selection_id \
              WHERE r.id IS NULL \
-             ORDER BY s.id ASC LIMIT 1",
-        );
-        let d1_song = statement.first::<D1Song>(None).await.ok()??;
-        let genre_tags: Vec<String> = serde_json::from_str(&d1_song.genre_tags).unwrap_or_default();
-        Some(Song {
-            id: d1_song.id,
-            title: d1_song.title,
-            artist: d1_song.artist,
-            era: d1_song.era,
-            genre_tags,
-            youtube_id: d1_song.youtube_id,
-        })
+             ORDER BY CAST(s.id AS INTEGER) ASC LIMIT 1",
+        ));
+        Ok(statement.first::<D1Song>(None).await?.map(Song::from))
     }
 }
 
 impl SongStore for D1SongStore {
-    fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
+    fn get_daily_selection(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Song>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
             self.fetch_daily_selection().await
         }))
@@ -74,7 +137,7 @@ impl SongStore for D1SongStore {
         Box::pin(SendFuture::new(async move {
             let statement = self.db.prepare(
                 "INSERT INTO ratings (id, daily_selection_id, rating, note) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4, timestamp=CURRENT_TIMESTAMP"
+                 ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4"
             );
             let statement = statement.bind(&[
                 rating.id.into(),
@@ -92,9 +155,14 @@ impl SongStore for D1SongStore {
         query: HistoryQuery,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
-            let mut sql = "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, s.title, s.artist, s.era, s.genre_tags, s.youtube_id, r.rating, r.note, r.timestamp \
-                           FROM ratings r \
-                           JOIN songs s ON r.daily_selection_id = s.id".to_string();
+            let mut sql = concat!(
+                "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, ",
+                song_detail_columns!(),
+                ", r.rating, r.note, r.timestamp \
+                 FROM ratings r \
+                 JOIN songs s ON r.daily_selection_id = s.id"
+            )
+            .to_string();
 
             let mut conditions = Vec::new();
             let mut binds: Vec<worker::wasm_bindgen::JsValue> = Vec::new();
@@ -104,7 +172,8 @@ impl SongStore for D1SongStore {
                 binds.push(worker::wasm_bindgen::JsValue::from(era.clone()));
             }
             if let Some(ref artist) = query.artist {
-                conditions.push("s.artist = ?".to_string());
+                // NOCASE (ASCII only) matches the in-memory store; `LIKE` below is ASCII case-insensitive too.
+                conditions.push("s.artist = ? COLLATE NOCASE".to_string());
                 binds.push(worker::wasm_bindgen::JsValue::from(artist.clone()));
             }
             if let Some(ref genre) = query.genre {
@@ -132,24 +201,139 @@ impl SongStore for D1SongStore {
             let d1_result = statement.all().await?;
             let d1_items: Vec<D1HistoryItem> = d1_result.results()?;
 
-            let mut items = Vec::new();
-            for item in d1_items {
-                let genre_tags: Vec<String> =
-                    serde_json::from_str(&item.genre_tags).unwrap_or_default();
-                items.push(HistoryItem {
-                    rating_id: item.rating_id,
-                    song_id: item.song_id,
-                    title: item.title,
-                    artist: item.artist,
-                    era: item.era,
-                    genre_tags,
-                    youtube_id: item.youtube_id,
-                    rating: item.rating,
-                    note: item.note,
-                    timestamp: item.timestamp,
-                });
-            }
-            Ok(items)
+            Ok(d1_items.into_iter().map(HistoryItem::from).collect())
         }))
+    }
+
+    fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            let statement = self.db.prepare(format!(
+                "SELECT {SONG_COLUMNS} FROM songs s ORDER BY CAST(s.id AS INTEGER) ASC"
+            ));
+            let d1_songs: Vec<D1Song> = statement.all().await?.results()?;
+            Ok(d1_songs.into_iter().map(Song::from).collect())
+        }))
+    }
+
+    fn get_rated_ids(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            let statement = self.db.prepare("SELECT daily_selection_id FROM ratings");
+            let rows: Vec<D1RatedId> = statement.all().await?.results()?;
+            Ok(rows.into_iter().map(|r| r.daily_selection_id).collect())
+        }))
+    }
+
+    fn has_rating(
+        &self,
+        song_id: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<bool>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            let statement = self.db.prepare(
+                "SELECT daily_selection_id FROM ratings WHERE daily_selection_id = ?1 LIMIT 1",
+            );
+            let statement = statement.bind(&[song_id.into()])?;
+            Ok(statement.first::<D1RatedId>(None).await?.is_some())
+        }))
+    }
+
+    fn update_rating(
+        &self,
+        id: String,
+        rating: Option<u8>,
+        note: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Rating>>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            // NULL keeps the column and an empty note becomes NULL. The timestamp stays,
+            // so editing a rating does not move the day the song was heard.
+            let statement = self.db.prepare(
+                "UPDATE ratings \
+                 SET rating = COALESCE(?2, rating), \
+                     note = CASE WHEN ?3 IS NULL THEN note ELSE NULLIF(?3, '') END \
+                 WHERE id = ?1 \
+                 RETURNING id, daily_selection_id, rating, note, timestamp",
+            );
+            let null = worker::wasm_bindgen::JsValue::NULL;
+            let statement = statement.bind(&[
+                id.into(),
+                rating.map_or(null.clone(), Into::into),
+                note.map_or(null, Into::into),
+            ])?;
+            statement.first::<Rating>(None).await
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d1_song(genre_tags: &str) -> D1Song {
+        D1Song {
+            id: "7".to_string(),
+            title: "Title".to_string(),
+            artist: "Artist".to_string(),
+            era: "1970s".to_string(),
+            genre_tags: genre_tags.to_string(),
+            youtube_id: "yt".to_string(),
+            album: "Album".to_string(),
+            year: 1975,
+            cover_url: "https://example.com/c.jpg".to_string(),
+            cover_color: "#000000".to_string(),
+        }
+    }
+
+    #[test]
+    fn parse_genre_tags_reads_a_json_array() {
+        assert_eq!(
+            parse_genre_tags(r#"["Hard Rock","Rock 'n' Roll"]"#),
+            vec!["Hard Rock".to_string(), "Rock 'n' Roll".to_string()]
+        );
+    }
+
+    #[test]
+    fn parse_genre_tags_reads_malformed_json_as_no_tags() {
+        assert!(parse_genre_tags("not json").is_empty());
+        assert!(parse_genre_tags("").is_empty());
+    }
+
+    #[test]
+    fn d1_song_converts_to_song_with_parsed_genres() {
+        let song = Song::from(d1_song(r#"["Glam Rock"]"#));
+        assert_eq!(song.id, "7");
+        assert_eq!(song.title, "Title");
+        assert_eq!(song.genre_tags, vec!["Glam Rock".to_string()]);
+        assert_eq!(song.year, 1975);
+        assert_eq!(song.cover_color, "#000000");
+    }
+
+    #[test]
+    fn d1_history_item_converts_to_history_item_with_parsed_genres() {
+        let item = HistoryItem::from(D1HistoryItem {
+            rating_id: "r1".to_string(),
+            song_id: "7".to_string(),
+            title: "Title".to_string(),
+            artist: "Artist".to_string(),
+            era: "1970s".to_string(),
+            genre_tags: r#"["Glam Rock","Pop"]"#.to_string(),
+            youtube_id: "yt".to_string(),
+            album: "Album".to_string(),
+            year: 1975,
+            cover_url: "https://example.com/c.jpg".to_string(),
+            cover_color: "#000000".to_string(),
+            rating: 4,
+            note: Some("Nice".to_string()),
+            timestamp: "2026-12-12 00:00:00".to_string(),
+        });
+        assert_eq!(item.rating_id, "r1");
+        assert_eq!(item.song_id, "7");
+        assert_eq!(
+            item.genre_tags,
+            vec!["Glam Rock".to_string(), "Pop".to_string()]
+        );
+        assert_eq!(item.rating, 4);
+        assert_eq!(item.note.as_deref(), Some("Nice"));
+        assert_eq!(item.timestamp, "2026-12-12 00:00:00");
     }
 }

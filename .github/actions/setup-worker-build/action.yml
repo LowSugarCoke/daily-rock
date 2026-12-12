@@ -9,4 +9,4 @@ runs:
       run: |
         mkdir -p ~/.cargo/bin
         curl -LfqS https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-x86_64-unknown-linux-musl.tgz | tar -xz -C ~/.cargo/bin
-        cargo binstall -y worker-build
+        cargo binstall -y worker-build@0.8.7
