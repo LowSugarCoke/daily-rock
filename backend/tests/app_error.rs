@@ -1,50 +1,15 @@
 use axum_test::TestServer;
 use backend::access::middleware::AccessMode;
-use backend::{app, app_with_store, store::*};
+use backend::{
+    app, app_with_store,
+    store::{FailingStore, StoreOp},
+};
 use http::StatusCode;
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
+use std::sync::Arc;
 
-/// Every fallible store operation fails, as a database outage would.
-struct UnavailableStore;
-
-fn unavailable<T>() -> worker::Result<T> {
-    Err(worker::Error::RustError(
-        "D1 query failed: private-db".to_string(),
-    ))
-}
-
-impl SongStore for UnavailableStore {
-    fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
-        Box::pin(async { None })
-    }
-    fn save_rating(
-        &self,
-        _: Rating,
-    ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
-        Box::pin(async { unavailable() })
-    }
-    fn get_history(
-        &self,
-        _: HistoryQuery,
-    ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>> {
-        Box::pin(async { unavailable() })
-    }
-    fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
-        Box::pin(async { unavailable() })
-    }
-    fn get_rated_ids(
-        &self,
-    ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
-        Box::pin(async { unavailable() })
-    }
-    fn update_rating(
-        &self,
-        _: String,
-        _: Option<u8>,
-        _: Option<String>,
-    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Rating>>> + Send + '_>> {
-        Box::pin(async { unavailable() })
-    }
+/// Every store operation fails, as a database outage would.
+fn unavailable_store() -> Arc<FailingStore> {
+    Arc::new(FailingStore::failing_all("D1 query failed: private-db"))
 }
 
 fn assert_store_error(response: axum_test::TestResponse) {
@@ -56,28 +21,25 @@ fn assert_store_error(response: axum_test::TestResponse) {
 
 #[tokio::test]
 async fn app_error_progress_store_failure() {
-    let server = TestServer::new(app_with_store(
-        Arc::new(UnavailableStore),
-        AccessMode::Disabled,
-    ));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(server.get("/api/progress").await);
 }
 
 #[tokio::test]
+async fn app_error_daily_selection_store_failure() {
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
+    assert_store_error(server.get("/api/daily_selection").await);
+}
+
+#[tokio::test]
 async fn app_error_history_store_failure() {
-    let server = TestServer::new(app_with_store(
-        Arc::new(UnavailableStore),
-        AccessMode::Disabled,
-    ));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(server.get("/api/history").await);
 }
 
 #[tokio::test]
 async fn app_error_submit_store_failure() {
-    let server = TestServer::new(app_with_store(
-        Arc::new(UnavailableStore),
-        AccessMode::Disabled,
-    ));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(
         server
             .post("/api/ratings")
@@ -89,11 +51,38 @@ async fn app_error_submit_store_failure() {
 }
 
 #[tokio::test]
+async fn app_error_submit_save_failure() {
+    // Today's song passes the rating checks, then the write itself fails.
+    let store = FailingStore::new().failing(StoreOp::SaveRating, "D1 query failed: private-db");
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
+    assert_store_error(
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "1", "rating": 5
+            }))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn app_error_submit_rating_lookup_failure() {
+    // Song 2 isn't today's song, so the handler has to ask whether it was rated before.
+    let store = FailingStore::new().failing(StoreOp::HasRating, "D1 query failed: private-db");
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
+    assert_store_error(
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "2", "rating": 5
+            }))
+            .await,
+    );
+}
+
+#[tokio::test]
 async fn app_error_update_store_failure() {
-    let server = TestServer::new(app_with_store(
-        Arc::new(UnavailableStore),
-        AccessMode::Disabled,
-    ));
+    let server = TestServer::new(app_with_store(unavailable_store(), AccessMode::Disabled));
     assert_store_error(
         server
             .put("/api/ratings/r1")

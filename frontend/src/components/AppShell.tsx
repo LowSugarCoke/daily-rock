@@ -4,14 +4,24 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import styles from "./AppShell.module.css";
 import { computeCurrentStreak } from "@/lib/history-stats";
-import { useHistory } from "@/lib/history-client";
+import { HistoryProvider, useHistory } from "@/lib/history-context";
 
 const TABS = [
   { href: "/", label: "Today" },
   { href: "/history", label: "History" },
 ] as const;
 
+// The history is shared app-wide through HistoryProvider, so the streak in the
+// header and every page read one copy (see history-context.tsx).
 export default function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <HistoryProvider>
+      <Shell>{children}</Shell>
+    </HistoryProvider>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { items, loading, error } = useHistory();
   const streak = loading || error ? null : computeCurrentStreak(items);

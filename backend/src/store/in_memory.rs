@@ -70,7 +70,9 @@ impl Default for InMemorySongStore {
 }
 
 impl SongStore for InMemorySongStore {
-    fn get_daily_selection(&self) -> Pin<Box<dyn Future<Output = Option<Song>> + Send + '_>> {
+    fn get_daily_selection(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Song>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
             let rated_ids: std::collections::HashSet<String> = self
                 .ratings
@@ -79,10 +81,11 @@ impl SongStore for InMemorySongStore {
                 .iter()
                 .map(|r| r.daily_selection_id.clone())
                 .collect();
-            self.songs
+            Ok(self
+                .songs
                 .iter()
                 .find(|s| !rated_ids.contains(&s.id))
-                .cloned()
+                .cloned())
         }))
     }
 
@@ -92,8 +95,18 @@ impl SongStore for InMemorySongStore {
     ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
             let mut ratings = self.ratings.lock().unwrap();
-            ratings.retain(|r| r.daily_selection_id != rating.daily_selection_id);
-            ratings.push(rating);
+            // Re-rating a song changes its rating and note only, like the D1 upsert:
+            // the id and the listening day stay as they were.
+            match ratings
+                .iter_mut()
+                .find(|r| r.daily_selection_id == rating.daily_selection_id)
+            {
+                Some(existing) => {
+                    existing.rating = rating.rating;
+                    existing.note = rating.note;
+                }
+                None => ratings.push(rating),
+            }
             Ok(())
         }))
     }
@@ -168,6 +181,20 @@ impl SongStore for InMemorySongStore {
                 .iter()
                 .map(|r| r.daily_selection_id.clone())
                 .collect())
+        }))
+    }
+
+    fn has_rating(
+        &self,
+        song_id: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<bool>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            Ok(self
+                .ratings
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.daily_selection_id == song_id))
         }))
     }
 
