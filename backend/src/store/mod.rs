@@ -5,10 +5,14 @@ use std::pin::Pin;
 pub mod d1;
 pub mod in_memory;
 pub mod models;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use d1::*;
 pub use in_memory::*;
 pub use models::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::*;
 
 pub trait SongStore {
     /// The first song without a rating, or `None` when every song has been rated.
@@ -122,6 +126,39 @@ mod tests {
 
         assert!(store.has_rating("1".to_string()).await.unwrap());
         assert!(!store.has_rating("2".to_string()).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_song_store_re_rating_keeps_the_listening_day() {
+        let store = InMemorySongStore::new();
+        store
+            .save_rating(Rating {
+                id: "r1".to_string(),
+                daily_selection_id: "1".to_string(),
+                rating: 3,
+                note: Some("First listen".to_string()),
+                timestamp: Some("2026-08-01 10:00:00".to_string()),
+            })
+            .await
+            .unwrap();
+
+        store
+            .save_rating(Rating {
+                id: "r2".to_string(),
+                daily_selection_id: "1".to_string(),
+                rating: 5,
+                note: None,
+                timestamp: Some("2026-08-20 18:30:00".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let history = store.get_history(HistoryQuery::default()).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].rating_id, "r1");
+        assert_eq!(history[0].rating, 5);
+        assert_eq!(history[0].note, None);
+        assert_eq!(history[0].timestamp, "2026-08-01 10:00:00");
     }
 
     #[tokio::test]

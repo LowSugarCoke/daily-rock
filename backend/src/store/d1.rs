@@ -137,7 +137,7 @@ impl SongStore for D1SongStore {
         Box::pin(SendFuture::new(async move {
             let statement = self.db.prepare(
                 "INSERT INTO ratings (id, daily_selection_id, rating, note) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4, timestamp=CURRENT_TIMESTAMP"
+                 ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4"
             );
             let statement = statement.bind(&[
                 rating.id.into(),

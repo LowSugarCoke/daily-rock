@@ -91,11 +91,9 @@ describe("daily client", () => {
     });
 
     test("rejects with a plain-string error body", async () => {
-      vi.mocked(fetch).mockResolvedValue({
-        ok: false,
-        status: 400,
-        json: async () => "Note must be 1024 characters or less",
-      } as Response);
+      vi.mocked(fetch).mockResolvedValue(
+        new Response('"Note must be 1024 characters or less"', { status: 400 })
+      );
 
       await expect(submitRating(input)).rejects.toThrow(
         "Note must be 1024 characters or less"
@@ -103,38 +101,25 @@ describe("daily client", () => {
     });
 
     test("rejects with the JSON of an object error body", async () => {
-      vi.mocked(fetch).mockResolvedValue({
-        ok: false,
-        status: 400,
-        json: async () => ({ error: "bad" }),
-      } as Response);
+      vi.mocked(fetch).mockResolvedValue(
+        new Response('{"error":"bad"}', { status: 400 })
+      );
 
       await expect(submitRating(input)).rejects.toThrow('{"error":"bad"}');
     });
 
     test("falls back to the response text when the body is not JSON", async () => {
-      vi.mocked(fetch).mockResolvedValue({
-        ok: false,
-        status: 502,
-        json: async () => {
-          throw new SyntaxError("not json");
-        },
-        text: async () => "Bad gateway",
-      } as unknown as Response);
+      vi.mocked(fetch).mockResolvedValue(
+        new Response("Bad gateway", { status: 502 })
+      );
 
       await expect(submitRating(input)).rejects.toThrow("Bad gateway");
     });
 
     test("falls back to the status text when there is no body", async () => {
-      vi.mocked(fetch).mockResolvedValue({
-        ok: false,
-        status: 500,
-        statusText: "Internal Server Error",
-        json: async () => {
-          throw new SyntaxError("empty");
-        },
-        text: async () => "",
-      } as unknown as Response);
+      vi.mocked(fetch).mockResolvedValue(
+        new Response("", { status: 500, statusText: "Internal Server Error" })
+      );
 
       await expect(submitRating(input)).rejects.toThrow(
         "Internal Server Error"

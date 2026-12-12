@@ -20,11 +20,11 @@ interface ApiFetchOptions {
 
 // The API's error body is JSON (usually a plain string) or text.
 async function serverMessage(response: Response): Promise<string> {
-  const source =
-    typeof response.clone === "function" ? response.clone() : response;
   const body =
-    (await source.json().catch(() => null)) ||
-    (await response.text().catch(() => null));
+    (await response
+      .clone()
+      .json()
+      .catch(() => null)) || (await response.text().catch(() => null));
   if (typeof body === "string") return body;
   return body ? JSON.stringify(body) : "";
 }

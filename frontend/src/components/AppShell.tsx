@@ -11,8 +11,8 @@ const TABS = [
   { href: "/history", label: "History" },
 ] as const;
 
-// The history is fetched once here, so the streak in the header and every page
-// share one copy (Today refreshes it after a save).
+// The history is shared app-wide through HistoryProvider, so the streak in the
+// header and every page read one copy (see history-context.tsx).
 export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <HistoryProvider>

@@ -38,10 +38,7 @@ describe("useDailySelection", () => {
   });
 
   test("reports caught up on 404", async () => {
-    vi.mocked(fetch).mockResolvedValue({
-      ok: false,
-      status: 404,
-    } as Response);
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 404 }));
 
     const { result } = renderHook(() => useDailySelection());
 

@@ -95,8 +95,18 @@ impl SongStore for InMemorySongStore {
     ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
             let mut ratings = self.ratings.lock().unwrap();
-            ratings.retain(|r| r.daily_selection_id != rating.daily_selection_id);
-            ratings.push(rating);
+            // Re-rating a song changes its rating and note only, like the D1 upsert:
+            // the id and the listening day stay as they were.
+            match ratings
+                .iter_mut()
+                .find(|r| r.daily_selection_id == rating.daily_selection_id)
+            {
+                Some(existing) => {
+                    existing.rating = rating.rating;
+                    existing.note = rating.note;
+                }
+                None => ratings.push(rating),
+            }
             Ok(())
         }))
     }

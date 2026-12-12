@@ -42,23 +42,29 @@ describe("apiFetch", () => {
   });
 
   describe("with serverMessage", () => {
-    const failing = (response: object) =>
-      vi.mocked(fetch).mockResolvedValue({
-        ok: false,
-        status: 400,
-        ...response,
-      } as unknown as Response);
+    const failing = (body: BodyInit | null, init: ResponseInit = {}) =>
+      vi
+        .mocked(fetch)
+        .mockResolvedValue(new Response(body, { status: 400, ...init }));
 
     test("uses a plain-string JSON body", async () => {
-      failing({ json: async () => "Note must be 1024 characters or less" });
+      failing('"Note must be 1024 characters or less"');
 
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })
       ).rejects.toThrow("Note must be 1024 characters or less");
     });
 
+    test("uses a short plain-string JSON body", async () => {
+      failing('"Note too long"');
+
+      await expect(
+        apiFetch("/api/x", undefined, { serverMessage: true })
+      ).rejects.toThrow("Note too long");
+    });
+
     test("uses the JSON of an object body", async () => {
-      failing({ json: async () => ({ error: "bad" }) });
+      failing('{"error":"bad"}');
 
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })
@@ -66,13 +72,7 @@ describe("apiFetch", () => {
     });
 
     test("falls back to the response text when the body is not JSON", async () => {
-      failing({
-        status: 502,
-        json: async () => {
-          throw new SyntaxError("not json");
-        },
-        text: async () => "Bad gateway",
-      });
+      failing("Bad gateway", { status: 502, statusText: "Bad Gateway" });
 
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })
@@ -80,14 +80,7 @@ describe("apiFetch", () => {
     });
 
     test("falls back to the status text when there is no body", async () => {
-      failing({
-        status: 500,
-        statusText: "Internal Server Error",
-        json: async () => {
-          throw new SyntaxError("empty");
-        },
-        text: async () => "",
-      });
+      failing("", { status: 500, statusText: "Internal Server Error" });
 
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })
@@ -95,12 +88,7 @@ describe("apiFetch", () => {
     });
 
     test("falls back to the HTTP status when there is no body or status text", async () => {
-      failing({
-        status: 500,
-        statusText: "",
-        json: async () => null,
-        text: async () => "",
-      });
+      failing(null, { status: 500 });
 
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })

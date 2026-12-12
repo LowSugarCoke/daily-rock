@@ -269,11 +269,9 @@ describe("Home Component", () => {
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const urlStr = typeof url === "string" ? url : (url as Request).url || "";
       if (urlStr.includes("/api/ratings") && init?.method === "POST") {
-        return {
-          ok: false,
+        return new Response('"Note must be 1024 characters or less"', {
           status: 400,
-          json: async () => "Note must be 1024 characters or less",
-        } as Response;
+        });
       }
       if (urlStr.includes("/api/daily_selection")) {
         return {
@@ -531,11 +529,7 @@ describe("Home Component", () => {
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const urlStr = typeof url === "string" ? url : (url as Request).url || "";
       if (urlStr.includes("/api/ratings") && init?.method === "POST") {
-        return {
-          ok: false,
-          status: 400,
-          json: async () => "Nope",
-        } as Response;
+        return new Response('"Nope"', { status: 400 });
       }
       return { ok: true, status: 200, json: async () => mockSong } as Response;
     });

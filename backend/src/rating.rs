@@ -42,10 +42,7 @@ pub fn new_rating_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{HistoryItem, HistoryQuery, InMemorySongStore, Rating, Song};
-    use std::collections::HashSet;
-    use std::future::Future;
-    use std::pin::Pin;
+    use crate::store::{FailingStore, InMemorySongStore, Rating, StoreOp};
 
     fn rating_for(song_id: &str) -> Rating {
         Rating {
@@ -100,75 +97,10 @@ mod tests {
         assert!(can_rate(&store, "2").await.unwrap());
     }
 
-    /// A store whose daily selection or rating lookup fails, like D1 being down.
-    struct FailingStore {
-        selection_fails: bool,
-    }
-
-    impl SongStore for FailingStore {
-        fn get_daily_selection(
-            &self,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Song>>> + Send + '_>> {
-            let fails = self.selection_fails;
-            Box::pin(async move {
-                if fails {
-                    Err(worker::Error::RustError(
-                        "selection query failed".to_string(),
-                    ))
-                } else {
-                    Ok(None)
-                }
-            })
-        }
-
-        fn save_rating(
-            &self,
-            _rating: Rating,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn get_history(
-            &self,
-            _query: HistoryQuery,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-
-        fn get_catalog(
-            &self,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
-            Box::pin(async { Ok(vec![]) })
-        }
-
-        fn get_rated_ids(
-            &self,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<HashSet<String>>> + Send + '_>> {
-            Box::pin(async { Ok(HashSet::new()) })
-        }
-
-        fn has_rating(
-            &self,
-            _song_id: String,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<bool>> + Send + '_>> {
-            Box::pin(async { Err(worker::Error::RustError("rating query failed".to_string())) })
-        }
-
-        fn update_rating(
-            &self,
-            _id: String,
-            _rating: Option<u8>,
-            _note: Option<String>,
-        ) -> Pin<Box<dyn Future<Output = worker::Result<Option<Rating>>> + Send + '_>> {
-            Box::pin(async { Ok(None) })
-        }
-    }
-
     #[tokio::test]
     async fn test_can_rate_returns_the_selection_error() {
-        let store = FailingStore {
-            selection_fails: true,
-        };
+        let store =
+            FailingStore::new().failing(StoreOp::GetDailySelection, "selection query failed");
 
         let error = can_rate(&store, "1").await.unwrap_err();
 
@@ -177,11 +109,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_can_rate_returns_the_rating_lookup_error() {
-        let store = FailingStore {
-            selection_fails: false,
-        };
+        let store = FailingStore::new().failing(StoreOp::HasRating, "rating query failed");
 
-        let error = can_rate(&store, "1").await.unwrap_err();
+        // Song 1 is the daily selection, so the lookup only runs for another song.
+        let error = can_rate(&store, "2").await.unwrap_err();
 
         assert_eq!(error.to_string(), "rating query failed");
     }

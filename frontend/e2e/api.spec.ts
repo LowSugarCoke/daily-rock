@@ -22,6 +22,7 @@ type DailySelection = { id: string; title: string; genre_tags: string[] };
 
 type HistoryItem = {
   rating_id: string;
+  timestamp: string;
   song_id: string;
   artist: string;
   era: string;
@@ -97,6 +98,8 @@ test.describe("Ratings API (D1)", () => {
     request,
   }) => {
     const first = await rateSong(request);
+    // Timestamps have one-second resolution; wait so a moved timestamp shows.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
 
     const response = await request.post("/api/ratings", {
       data: {
@@ -113,6 +116,8 @@ test.describe("Ratings API (D1)", () => {
     expect(again).toHaveLength(1);
     expect(again[0].rating).toBe(2);
     expect(again[0].note).toBe("api.spec re-rating");
+    // Re-rating changes the rating and note only; the listening day stays.
+    expect(again[0].timestamp).toBe(first.timestamp);
   });
 
   test("POST /api/ratings for a future song is rejected with 400", async ({
