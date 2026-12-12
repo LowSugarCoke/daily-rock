@@ -139,11 +139,15 @@ impl SongStore for D1SongStore {
                 "INSERT INTO ratings (id, daily_selection_id, rating, note) VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4"
             );
+            // A missing note must bind as NULL: `Option::None` converts to JS
+            // `undefined`, which D1 rejects (D1_TYPE_ERROR, a 500 for the app's
+            // `note: null`).
+            let null = worker::wasm_bindgen::JsValue::NULL;
             let statement = statement.bind(&[
                 rating.id.into(),
                 rating.daily_selection_id.into(),
                 rating.rating.into(),
-                rating.note.into(),
+                rating.note.map_or(null, Into::into),
             ])?;
             statement.run().await?;
             Ok(())

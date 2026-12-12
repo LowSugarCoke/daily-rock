@@ -120,6 +120,26 @@ test.describe("Ratings API (D1)", () => {
     expect(again[0].timestamp).toBe(first.timestamp);
   });
 
+  test("POST /api/ratings without a note saves the rating with no note", async ({
+    request,
+  }) => {
+    const { song_id } = await rateSong(request);
+
+    // The app sends `note: null` when the notes box is empty; omitting it works too.
+    for (const body of [{}, { note: null }]) {
+      const response = await request.post("/api/ratings", {
+        data: { daily_selection_id: song_id, rating: 4, ...body },
+      });
+      expect(response.status()).toBe(201);
+
+      const stored = (await getHistory(request)).find(
+        (i) => i.song_id === song_id
+      );
+      expect(stored?.rating).toBe(4);
+      expect(stored?.note).toBeNull();
+    }
+  });
+
   test("POST /api/ratings for a future song is rejected with 400", async ({
     request,
   }) => {
