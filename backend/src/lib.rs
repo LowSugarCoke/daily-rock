@@ -1,4 +1,7 @@
+use access::keys::WorkersKeySource;
+use access::middleware::{require_access, AccessMode};
 use axum::{
+    middleware::from_fn_with_state,
     routing::{get, post, put},
     Router,
 };
@@ -18,11 +21,18 @@ pub struct AppState {
     pub song_store: Arc<dyn store::SongStore + Send + Sync>,
 }
 
-pub fn app_with_store(store: Arc<dyn store::SongStore + Send + Sync>) -> Router {
+/// Builds the API router.
+///
+/// Every `/api/*` route goes through the Cloudflare Access check (`access`),
+/// except `GET /api/health`, which stays open so uptime checks and the
+/// frontend's connection test work without a token.
+pub fn app_with_store(
+    store: Arc<dyn store::SongStore + Send + Sync>,
+    access: AccessMode,
+) -> Router {
     let state = AppState { song_store: store };
 
-    Router::new()
-        .route("/api/health", get(handlers::health_check))
+    let protected = Router::new()
         .route("/api/greet", get(handlers::greet))
         .route(
             "/api/daily_selection",
@@ -32,12 +42,34 @@ pub fn app_with_store(store: Arc<dyn store::SongStore + Send + Sync>) -> Router 
         .route("/api/history", get(handlers::get_listening_history))
         .route("/api/progress", get(handlers::get_progress))
         .route("/api/ratings/{id}", put(handlers::update_rating))
+        .route_layer(from_fn_with_state(access, require_access));
+
+    Router::new()
+        .route("/api/health", get(handlers::health_check))
+        .merge(protected)
         .with_state(state)
 }
 
+/// An in-memory app with the Access check turned off, for tests and local experiments.
+/// The Worker never uses it: `fetch` builds its `AccessMode` from the Worker's variables.
 pub fn app() -> Router {
     let store = Arc::new(store::InMemorySongStore::new());
-    app_with_store(store)
+    app_with_store(store, AccessMode::Disabled)
+}
+
+/// Reads one Worker variable (or secret) as text; `None` when it is not set.
+fn var(env: &Env, name: &str) -> Option<String> {
+    env.var(name).ok().map(|value| value.to_string())
+}
+
+/// Chooses how API requests are checked from `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ACCESS_DISABLED`.
+fn access_mode(env: &Env) -> AccessMode {
+    AccessMode::from_vars(
+        var(env, "ACCESS_TEAM_DOMAIN").as_deref(),
+        var(env, "ACCESS_AUD").as_deref(),
+        var(env, "ACCESS_DISABLED").as_deref(),
+        |team_domain| Arc::new(WorkersKeySource::new(team_domain)),
+    )
 }
 
 #[event(fetch)]
@@ -51,7 +83,7 @@ async fn fetch(
     let db = env.d1("DB")?;
     let store = Arc::new(store::D1SongStore::new(db));
 
-    let mut router = app_with_store(store);
+    let mut router = app_with_store(store, access_mode(&env));
     let response = router
         .call(req)
         .await
@@ -132,7 +164,7 @@ mod tests {
             songs: vec![],
             ratings: std::sync::Mutex::new(Vec::new()),
         });
-        let app = app_with_store(empty_store);
+        let app = app_with_store(empty_store, AccessMode::Disabled);
         let server = TestServer::new(app);
 
         let response = server.get("/api/daily_selection").await;

@@ -1,4 +1,5 @@
 use axum_test::TestServer;
+use backend::access::middleware::AccessMode;
 use backend::{app, app_with_store, store::*};
 use http::StatusCode;
 use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
@@ -55,19 +56,28 @@ fn assert_store_error(response: axum_test::TestResponse) {
 
 #[tokio::test]
 async fn app_error_progress_store_failure() {
-    let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
+    let server = TestServer::new(app_with_store(
+        Arc::new(UnavailableStore),
+        AccessMode::Disabled,
+    ));
     assert_store_error(server.get("/api/progress").await);
 }
 
 #[tokio::test]
 async fn app_error_history_store_failure() {
-    let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
+    let server = TestServer::new(app_with_store(
+        Arc::new(UnavailableStore),
+        AccessMode::Disabled,
+    ));
     assert_store_error(server.get("/api/history").await);
 }
 
 #[tokio::test]
 async fn app_error_submit_store_failure() {
-    let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
+    let server = TestServer::new(app_with_store(
+        Arc::new(UnavailableStore),
+        AccessMode::Disabled,
+    ));
     assert_store_error(
         server
             .post("/api/ratings")
@@ -80,7 +90,10 @@ async fn app_error_submit_store_failure() {
 
 #[tokio::test]
 async fn app_error_update_store_failure() {
-    let server = TestServer::new(app_with_store(Arc::new(UnavailableStore)));
+    let server = TestServer::new(app_with_store(
+        Arc::new(UnavailableStore),
+        AccessMode::Disabled,
+    ));
     assert_store_error(
         server
             .put("/api/ratings/r1")
