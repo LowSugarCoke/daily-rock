@@ -82,18 +82,19 @@
 
 /* Rubber-stamped date */
 .stamp {
+  /* Darker than the accent so the text clears 4.5:1 on the cover tint. */
+  --stamp-ink: color-mix(in oklab, var(--accent) 75%, #000);
   display: inline-block;
   margin: 0 0 18px 4px;
   padding: 3px 10px;
-  border: 2.5px solid var(--accent);
+  border: 2.5px solid var(--stamp-ink);
   border-radius: 5px;
-  color: var(--accent);
+  color: var(--stamp-ink);
   font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   transform: rotate(-7deg);
-  opacity: 0.88;
 }
 
 .songTitle {

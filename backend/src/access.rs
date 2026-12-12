@@ -48,6 +48,8 @@ pub fn verify_access(
     let mut validation = Validation::new(Algorithm::RS256);
     validation.set_audience(&[&config.audience]);
     validation.set_issuer(&[format!("https://{}", config.team_domain)]);
+    // A token without these claims must not pass just because the check skipped them.
+    validation.set_required_spec_claims(&["exp", "iss", "aud"]);
 
     let data =
         decode::<AccessClaims>(token, key, &validation).map_err(|error| match error.kind() {
@@ -154,6 +156,59 @@ mod tests {
         claims["iss"] = json!("https://evil.cloudflareaccess.com");
         let token = sign(ACCESS_PRIVATE, &claims);
         assert_eq!(check(&token), Err(AccessError::InvalidToken));
+    }
+
+    /// Base64url (no padding) of `bytes`, as JWT segments are written.
+    fn base64url(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn hs256_token_signed_with_the_public_key_is_invalid() {
+        // Algorithm confusion: the attacker uses the public key bytes as an HMAC secret.
+        let key = EncodingKey::from_secret(ACCESS_PUBLIC.as_bytes());
+        let token = encode(&Header::new(Algorithm::HS256), &claims(), &key).unwrap();
+        assert_eq!(check(&token), Err(AccessError::InvalidToken));
+    }
+
+    #[test]
+    fn unsigned_alg_none_token_is_invalid() {
+        let header = base64url(br#"{"alg":"none","typ":"JWT"}"#);
+        let payload = base64url(claims().to_string().as_bytes());
+        assert_eq!(
+            check(&format!("{header}.{payload}.")),
+            Err(AccessError::InvalidToken)
+        );
+        assert_eq!(
+            check(&format!("{header}.{payload}")),
+            Err(AccessError::InvalidToken)
+        );
+    }
+
+    #[test]
+    fn token_missing_a_required_claim_is_invalid() {
+        for claim in ["iss", "aud", "email", "exp"] {
+            let mut claims = claims();
+            claims.as_object_mut().unwrap().remove(claim);
+            let token = sign(ACCESS_PRIVATE, &claims);
+            assert_eq!(
+                check(&token),
+                Err(AccessError::InvalidToken),
+                "token without `{claim}` must be rejected"
+            );
+        }
     }
 
     #[test]

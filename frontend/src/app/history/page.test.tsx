@@ -162,6 +162,101 @@ describe("HistoryPage", () => {
       within(row).getByText("Hard Rock, Classic Rock")
     ).toBeInTheDocument();
   });
+  describe("genre labels", () => {
+    // G14 is heard twice, so it leads; G01..G13 are heard once and sort by name.
+    const manyGenres = [
+      {
+        ...mockHistory[0],
+        rating_id: "m1",
+        genre_tags: Array.from(
+          { length: 14 },
+          (_, i) => `G${String(i + 1).padStart(2, "0")}`
+        ),
+      },
+      { ...mockHistory[1], rating_id: "m2", genre_tags: ["G14"] },
+    ];
+
+    function genreLabels() {
+      const group = screen.getByRole("group", { name: "Genre" });
+      return within(group)
+        .getAllByRole("button", { pressed: false })
+        .map((b) => b.getAttribute("aria-label"));
+    }
+
+    async function openGenres() {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => manyGenres,
+      } as Response);
+      render(<HistoryPage />);
+      fireEvent.click(await screen.findByRole("button", { name: /filter/i }));
+    }
+
+    test("shows every genre when there are 12 or fewer, with no more link", async () => {
+      render(<HistoryPage />);
+      fireEvent.click(await screen.findByRole("button", { name: /filter/i }));
+
+      expect(genreLabels()).toEqual([
+        "Classic Rock",
+        "Hard Rock",
+        "Heavy Metal",
+        "Rock 'n' Roll",
+      ]);
+      expect(screen.queryByText(/more$/)).not.toBeInTheDocument();
+    });
+
+    test("shows the top 12 by frequency, then a +N more link", async () => {
+      await openGenres();
+
+      expect(genreLabels()).toEqual([
+        "G14",
+        ...Array.from(
+          { length: 11 },
+          (_, i) => `G${String(i + 1).padStart(2, "0")}`
+        ),
+      ]);
+      expect(
+        screen.getByRole("button", { name: "+2 more" })
+      ).toBeInTheDocument();
+    });
+
+    test("+N more reveals the rest, and Show fewer hides them again", async () => {
+      await openGenres();
+
+      fireEvent.click(screen.getByRole("button", { name: "+2 more" }));
+      expect(genreLabels()).toHaveLength(14);
+      expect(genreLabels()).toContain("G13");
+      expect(
+        screen.queryByRole("button", { name: "+2 more" })
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(genreLabels()).toHaveLength(12);
+      expect(
+        screen.getByRole("button", { name: "+2 more" })
+      ).toBeInTheDocument();
+    });
+
+    test("a selected genre beyond the top 12 stays visible", async () => {
+      await openGenres();
+      fireEvent.click(screen.getByRole("button", { name: "+2 more" }));
+      fireEvent.click(screen.getByRole("button", { name: "G13" }));
+      fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+
+      const group = screen.getByRole("group", { name: "Genre" });
+      expect(
+        within(group).getByRole("button", { name: "G13", pressed: true })
+      ).toBeInTheDocument();
+      expect(
+        within(group).queryByRole("button", { name: "G12" })
+      ).not.toBeInTheDocument();
+      expect(
+        within(group).getByRole("button", { name: "+1 more" })
+      ).toBeInTheDocument();
+    });
+  });
+
   test("links each entry to its own page", async () => {
     render(<HistoryPage />);
 

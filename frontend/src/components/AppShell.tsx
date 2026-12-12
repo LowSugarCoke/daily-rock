@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import styles from "./AppShell.module.css";
 import { computeCurrentStreak } from "@/lib/history-stats";
-import type { HistoryItem } from "@/lib/types";
+import { useHistory } from "@/lib/history-client";
 
 const TABS = [
   { href: "/", label: "Today" },
@@ -14,22 +13,8 @@ const TABS = [
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [streak, setStreak] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/history")
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: HistoryItem[]) => {
-        if (!cancelled) setStreak(computeCurrentStreak(data));
-      })
-      .catch(() => {
-        if (!cancelled) setStreak(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { items, loading, error } = useHistory();
+  const streak = loading || error ? null : computeCurrentStreak(items);
 
   return (
     <div className={styles.shell}>

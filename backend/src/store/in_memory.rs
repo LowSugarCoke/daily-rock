@@ -7,11 +7,7 @@ use worker::send::SendFuture;
 
 pub struct InMemorySongStore {
     pub songs: Vec<Song>,
-    // TODO: Add a mutable in-memory storage for ratings.
-    // Rust fields are immutable by default. To mutate ratings from an immutable `&self` reference,
-    // we use "interior mutability". In a multithreaded context, wrap the vector in a Mutex:
-    // `pub ratings: std::sync::Mutex<Vec<Rating>>`
-    // C++ analogy: std::mutex guarding a std::vector<Rating>.
+    /// Ratings saved so far; the mutex lets the `&self` store methods change them.
     pub ratings: std::sync::Mutex<Vec<Rating>>,
 }
 
@@ -62,7 +58,6 @@ impl InMemorySongStore {
                     cover_color: "#a77266".to_string(),
                 },
             ],
-            // TODO: Initialize your ratings mutex here
             ratings: std::sync::Mutex::new(Vec::new()),
         }
     }

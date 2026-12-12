@@ -122,7 +122,8 @@ impl SongStore for D1SongStore {
                 binds.push(worker::wasm_bindgen::JsValue::from(era.clone()));
             }
             if let Some(ref artist) = query.artist {
-                conditions.push("s.artist = ?".to_string());
+                // NOCASE (ASCII only) matches the in-memory store; `LIKE` below is ASCII case-insensitive too.
+                conditions.push("s.artist = ? COLLATE NOCASE".to_string());
                 binds.push(worker::wasm_bindgen::JsValue::from(artist.clone()));
             }
             if let Some(ref genre) = query.genre {

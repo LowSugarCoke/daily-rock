@@ -44,16 +44,8 @@ pub fn era_progress(songs: &[Song], rated_ids: &HashSet<String>) -> Vec<EraProgr
 pub async fn load_progress(
     store: &(dyn SongStore + Send + Sync),
 ) -> worker::Result<Vec<EraProgress>> {
-    let songs: Vec<Song> = match store.get_catalog().await {
-        Ok(songs) => songs,
-        Err(e) => return Err(e),
-    };
-
-    let rated_ids: HashSet<String> = match store.get_rated_ids().await {
-        Ok(rated_ids) => rated_ids,
-        Err(e) => return Err(e),
-    };
-
+    let songs: Vec<Song> = store.get_catalog().await?;
+    let rated_ids: HashSet<String> = store.get_rated_ids().await?;
     Ok(era_progress(&songs, &rated_ids))
 }
 

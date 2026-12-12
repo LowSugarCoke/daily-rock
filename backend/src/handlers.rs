@@ -45,6 +45,42 @@ pub async fn get_current_daily_selection(
     Ok(Json(song))
 }
 
+/// Longest accepted song or rating id, in bytes.
+const MAX_ID_LEN: usize = 64;
+/// Longest accepted note, in characters.
+const MAX_NOTE_CHARS: usize = 1024;
+/// Lowest and highest star score.
+const MIN_SCORE: u8 = 1;
+const MAX_SCORE: u8 = 5;
+
+/// Rejects an id longer than `MAX_ID_LEN` with `message`.
+fn validate_id(id: &str, message: &str) -> Result<(), AppError> {
+    if id.len() > MAX_ID_LEN {
+        return Err(AppError::BadRequest(message.to_string()));
+    }
+    Ok(())
+}
+
+/// Rejects a star score outside `MIN_SCORE..=MAX_SCORE`.
+fn validate_score(score: u8) -> Result<(), AppError> {
+    if !(MIN_SCORE..=MAX_SCORE).contains(&score) {
+        return Err(AppError::BadRequest(format!(
+            "Rating must be between {MIN_SCORE} and {MAX_SCORE}"
+        )));
+    }
+    Ok(())
+}
+
+/// Rejects a note longer than `MAX_NOTE_CHARS` characters.
+fn validate_note(note: &str) -> Result<(), AppError> {
+    if note.chars().count() > MAX_NOTE_CHARS {
+        return Err(AppError::BadRequest(format!(
+            "Note must be {MAX_NOTE_CHARS} characters or less"
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct CreateRatingRequest {
     pub daily_selection_id: String,
@@ -56,24 +92,13 @@ pub async fn submit_rating(
     State(state): State<crate::AppState>,
     Json(payload): Json<CreateRatingRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    if payload.daily_selection_id.len() > 64 {
-        return Err(AppError::BadRequest(
-            "Daily selection ID is too long".to_string(),
-        ));
-    }
-
-    if payload.rating < 1 || payload.rating > 5 {
-        return Err(AppError::BadRequest(
-            "Rating must be between 1 and 5".to_string(),
-        ));
-    }
-
+    validate_id(
+        &payload.daily_selection_id,
+        "Daily selection ID is too long",
+    )?;
+    validate_score(payload.rating)?;
     if let Some(ref note) = payload.note {
-        if note.chars().count() > 1024 {
-            return Err(AppError::BadRequest(
-                "Note must be 1024 characters or less".to_string(),
-            ));
-        }
+        validate_note(note)?;
     }
 
     // Generate a simple in-memory rating id
@@ -137,28 +162,17 @@ pub async fn update_rating(
     Path(id): Path<String>,
     Json(payload): Json<UpdateRatingRequest>,
 ) -> Result<Json<crate::store::Rating>, AppError> {
-    if id.len() > 64 {
-        return Err(AppError::BadRequest("Rating ID is too long".to_string()));
-    }
+    validate_id(&id, "Rating ID is too long")?;
 
     if payload.rating.is_none() && payload.note.is_none() {
         return Err(AppError::BadRequest("Nothing to update".to_string()));
     }
 
     if let Some(rating) = payload.rating {
-        if !(1..=5).contains(&rating) {
-            return Err(AppError::BadRequest(
-                "Rating must be between 1 and 5".to_string(),
-            ));
-        }
+        validate_score(rating)?;
     }
-
     if let Some(ref note) = payload.note {
-        if note.chars().count() > 1024 {
-            return Err(AppError::BadRequest(
-                "Note must be 1024 characters or less".to_string(),
-            ));
-        }
+        validate_note(note)?;
     }
 
     let rating = state

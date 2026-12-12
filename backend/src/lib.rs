@@ -8,7 +8,6 @@ use worker::*;
 
 pub mod access;
 pub mod errors;
-pub mod genres;
 pub mod handlers;
 pub mod progress;
 pub mod store;
@@ -310,6 +309,39 @@ mod tests {
         let history_genre: Vec<store::HistoryItem> = response_genre.json();
         assert_eq!(history_genre.len(), 1);
         assert_eq!(history_genre[0].song_id, "2");
+    }
+
+    #[tokio::test]
+    async fn test_history_artist_and_genre_filters_ignore_ascii_case() {
+        let server = TestServer::new(app());
+        server
+            .post("/api/ratings")
+            .json(&handlers::CreateRatingRequest {
+                daily_selection_id: "2".to_string(),
+                rating: 4,
+                note: None,
+            })
+            .await
+            .assert_status(axum::http::StatusCode::CREATED);
+
+        for (name, value) in [("artist", "led zeppelin"), ("genre", "HARD ROCK")] {
+            let response = server
+                .get("/api/history")
+                .add_query_param(name, value)
+                .await;
+            response.assert_status_ok();
+            let history: Vec<store::HistoryItem> = response.json();
+            assert_eq!(history.len(), 1, "{name}={value}");
+            assert_eq!(history[0].song_id, "2");
+        }
+
+        // The era filter stays exact, like the D1 `=` comparison.
+        let response = server
+            .get("/api/history")
+            .add_query_param("era", "1960S")
+            .await;
+        let history: Vec<store::HistoryItem> = response.json();
+        assert!(history.is_empty());
     }
 
     #[tokio::test]

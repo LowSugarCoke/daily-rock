@@ -74,4 +74,30 @@ export function NoteCard({ children }: { children: React.ReactNode }) {
   return <div className={styles.card}>{children}</div>;
 }
 
-export const diaryStyles = styles;
+// The notes textarea on Today, written on the index card.
+export function NoteInput(
+  props: React.TextareaHTMLAttributes<HTMLTextAreaElement>
+) {
+  const { className, ...rest } = props;
+  return (
+    <textarea
+      {...rest}
+      className={`${styles.noteInput} ${className ?? ""}`.trim()}
+    />
+  );
+}
+
+// A past note (or "No notes that day.") in handwriting on the index card.
+export function HandwrittenText({
+  empty = false,
+  children,
+}: {
+  empty?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <p className={`${styles.handwritten} ${empty ? styles.empty : ""}`.trim()}>
+      {children}
+    </p>
+  );
+}

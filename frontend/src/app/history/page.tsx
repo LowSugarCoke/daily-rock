@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
@@ -10,10 +10,12 @@ import {
   formatDayMonth,
 } from "@/lib/history-stats";
 import type { HistoryItem } from "@/lib/types";
+import { useHistory } from "@/lib/history-client";
 import { ratingWord } from "@/lib/rating";
 import { PenCircle } from "@/components/Diary";
 
 const ALL = "";
+const TOP_GENRES = 12;
 
 // Genres ordered by how often you've heard them, so the ones you know best
 // come first; ties sort by name.
@@ -36,38 +38,27 @@ function matchesSearch(item: HistoryItem, query: string): boolean {
 }
 
 export default function HistoryPage() {
-  const [items, setItems] = useState<HistoryItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const { items, loading, error } = useHistory();
 
   const [search, setSearch] = useState<string>("");
   const [era, setEra] = useState<string>(ALL);
   const [genre, setGenre] = useState<string>(ALL);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    fetch("/api/history")
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP error! status: ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data: HistoryItem[]) => {
-        setItems(data);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-      });
-  }, []);
+  const [showAllGenres, setShowAllGenres] = useState<boolean>(false);
 
   const eraOptions = useMemo(
     () => Array.from(new Set(items.map((i) => i.era))).sort(),
     [items]
   );
   const genreOptions = useMemo(() => genresByCount(items), [items]);
+  // Only the 12 most-heard genres show until "+N more" is tapped; a selected
+  // genre outside the top 12 stays visible so you can see and undo it.
+  const visibleGenres = showAllGenres
+    ? genreOptions
+    : genreOptions.filter(
+        (option, index) => index < TOP_GENRES || option.name === genre
+      );
+  const hiddenGenreCount = genreOptions.length - visibleGenres.length;
 
   const filteredItems = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -172,8 +163,10 @@ export default function HistoryPage() {
                   aria-label="Genre"
                 >
                   <span className={styles.filterName}>Genre</span>
-                  <div className={styles.genres}>
-                    {genreOptions.map(({ name, count }) => {
+                  <div
+                    className={`${styles.genres} ${showAllGenres ? styles.genresAll : ""}`}
+                  >
+                    {visibleGenres.map(({ name, count }) => {
                       const isOn = genre === name;
                       return (
                         <button
@@ -195,6 +188,24 @@ export default function HistoryPage() {
                       );
                     })}
                   </div>
+                  {hiddenGenreCount > 0 && (
+                    <button
+                      type="button"
+                      className={styles.moreGenres}
+                      onClick={() => setShowAllGenres(true)}
+                    >
+                      {`+${hiddenGenreCount} more`}
+                    </button>
+                  )}
+                  {showAllGenres && genreOptions.length > TOP_GENRES && (
+                    <button
+                      type="button"
+                      className={styles.moreGenres}
+                      onClick={() => setShowAllGenres(false)}
+                    >
+                      Show fewer
+                    </button>
+                  )}
                 </div>
               </div>
             )}

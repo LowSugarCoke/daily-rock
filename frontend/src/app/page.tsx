@@ -5,7 +5,7 @@ import styles from "./page.module.css";
 import type { Song } from "@/lib/types";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
-import { NoteCard, RatingScale, diaryStyles } from "@/components/Diary";
+import { NoteCard, NoteInput, RatingScale } from "@/components/Diary";
 
 export default function Home() {
   const [song, setSong] = useState<Song | null>(null);
@@ -175,9 +175,8 @@ export default function Home() {
                 Notes
               </label>
               <NoteCard>
-                <textarea
+                <NoteInput
                   id="song-note"
-                  className={diaryStyles.noteInput}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Add private notes about this song (optional)..."

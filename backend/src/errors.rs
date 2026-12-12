@@ -21,20 +21,32 @@ impl From<worker::Error> for AppError {
 
 /// Converts application errors into JSON string responses.
 /// Bad requests and missing resources retain their messages with status 400 or 404.
-/// Internal errors return status 500 and a fixed message without exposing store details.
+/// Internal errors return status 500 and a fixed message without exposing store details;
+/// the underlying error is logged on the server instead.
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, message),
-            Self::Internal(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Something went wrong. Please try again.".to_string(),
-            ),
+            Self::Internal(error) => {
+                log_internal_error(&error);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Something went wrong. Please try again.".to_string(),
+                )
+            }
         };
 
         (status, Json(message)).into_response()
     }
+}
+
+/// Records the real cause of an internal error in the Worker log (or stderr outside the Worker).
+fn log_internal_error(error: &worker::Error) {
+    #[cfg(target_arch = "wasm32")]
+    worker::console_error!("Internal error: {error}");
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("Internal error: {error}");
 }
 
 #[cfg(test)]

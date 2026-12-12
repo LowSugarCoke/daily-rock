@@ -420,6 +420,18 @@ describe("Home Component", () => {
     expect(screen.getByText("Classic Rock")).toBeInTheDocument();
     expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();
 
+    // The player switched to the next song and the old one is gone
+    const nextPlayer = screen.getByTitle("Whole Lotta Love - Led Zeppelin");
+    expect(nextPlayer.tagName).toBe("IFRAME");
+    expect(nextPlayer).toHaveAttribute(
+      "src",
+      `https://www.youtube-nocookie.com/embed/${mockNextSong.youtube_id}`
+    );
+    expect(
+      screen.queryByTitle("Johnny B. Goode - Chuck Berry")
+    ).not.toBeInTheDocument();
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+
     // The rating form and note field should be cleared on the newly mounted element
     const noteTextareaAfter = screen.getByPlaceholderText(
       "Add private notes about this song (optional)..."

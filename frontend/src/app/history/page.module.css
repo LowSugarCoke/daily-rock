@@ -150,6 +150,13 @@
   font-size: 15px;
 }
 
+/* Hide the browser's blue clear button; "Clear filters" does that job. */
+.searchInput::-webkit-search-cancel-button,
+.searchInput::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .searchInput::placeholder {
   color: var(--text-3);
 }
@@ -213,6 +220,13 @@
   mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
 }
 
+/* Expanded: every label, wrapping onto more lines instead of scrolling */
+.genres.genresAll {
+  flex-wrap: wrap;
+  overflow: visible;
+  mask-image: none;
+}
+
 /* Genre labels look like strips of masking tape */
 .genre {
   flex-shrink: 0;
@@ -250,6 +264,21 @@
   background: var(--text);
   color: var(--bg);
   transform: rotate(0deg);
+}
+
+/* "+N more" / "Show fewer": an underlined text link after the labels */
+.moreGenres {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font-size: 14px;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .genreCount {
