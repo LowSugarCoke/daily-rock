@@ -1,0 +1,10 @@
+# Local variables for `wrangler dev`. Copy this file to .dev.vars (git-ignored).
+# `.dev.vars` is only read by wrangler dev; it is never deployed.
+#
+# Turns the Cloudflare Access check off so the API works without signing in.
+# It must be exactly `true`. Never set it on the deployed Worker.
+ACCESS_DISABLED=true
+#
+# To test the real check locally instead, remove ACCESS_DISABLED and set:
+# ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com
+# ACCESS_AUD=your-application-aud-tag
