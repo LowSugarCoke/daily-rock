@@ -289,10 +289,12 @@ describe("sw.js lifecycle", () => {
   });
 
   test("install precaches best-effort and skips waiting", async () => {
-    const { sw, listeners } = loadSw(fakeCaches);
+    const skipWaiting = vi.fn();
+    const { sw, listeners } = loadSw(fakeCaches, { skipWaiting });
     let pending: Promise<unknown> = Promise.resolve();
     listeners.install({ waitUntil: (p: Promise<unknown>) => (pending = p) });
     await pending;
+    expect(skipWaiting).toHaveBeenCalledTimes(1);
     const cache = store.get(sw.CACHE_VERSION)!;
     expect([...cache.keys()].map((u) => new URL(u, ORIGIN).pathname)).toEqual(
       expect.arrayContaining(["/", "/history"])
