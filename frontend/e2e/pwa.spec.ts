@@ -1,0 +1,61 @@
+import { test, expect } from "@playwright/test";
+
+// The service worker is only registered in production builds (`next start`),
+// which is what CI serves on :3001. Local runs use `next dev`, where it is
+// intentionally absent.
+test.describe("PWA", () => {
+  test.skip(
+    !process.env.CI,
+    "Service worker is only registered in production builds (CI)"
+  );
+
+  test("links the web app manifest with installable fields", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/");
+    const href = await page
+      .locator("link[rel='manifest']")
+      .getAttribute("href");
+    expect(href).toBeTruthy();
+
+    const res = await request.get(href!);
+    expect(res.ok()).toBe(true);
+    const manifest = await res.json();
+    expect(manifest.name).toBe("Daily Rock");
+    expect(manifest.display).toBe("standalone");
+    expect(manifest.start_url).toBe("/");
+    expect(manifest.theme_color).toBeTruthy();
+    expect(manifest.background_color).toBeTruthy();
+    const sizes = manifest.icons.map((i: { sizes: string }) => i.sizes);
+    expect(sizes).toEqual(expect.arrayContaining(["192x192", "512x512"]));
+  });
+
+  test("serves sw.js revalidated on every load", async ({ request }) => {
+    const res = await request.get("/sw.js");
+    expect(res.ok()).toBe(true);
+    expect(res.headers()["cache-control"]).toContain("no-cache");
+    expect(res.headers()["content-type"]).toContain("javascript");
+  });
+
+  test("registers a service worker that becomes active and caches the app shell", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const state = await page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.ready;
+      return reg.active?.state ?? null;
+    });
+    expect(state).toBe("activated");
+
+    await expect
+      .poll(async () =>
+        page.evaluate(async () => {
+          const names = await caches.keys();
+          return names.some((n) => n.startsWith("daily-rock-"));
+        })
+      )
+      .toBe(true);
+  });
+});

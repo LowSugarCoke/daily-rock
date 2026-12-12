@@ -66,3 +66,20 @@ describe("Next.js Images Config", () => {
     });
   });
 });
+
+describe("Next.js Headers Config", () => {
+  test("serves sw.js revalidated on every load so updates roll out", async () => {
+    const config = (await import("./next.config")).default;
+    const headers = await config.headers!();
+    const sw = headers.find((h) => h.source === "/sw.js");
+    expect(sw).toBeDefined();
+    expect(sw!.headers).toContainEqual({
+      key: "Cache-Control",
+      value: "no-cache, no-store, must-revalidate",
+    });
+    expect(sw!.headers).toContainEqual({
+      key: "Content-Type",
+      value: "application/javascript; charset=utf-8",
+    });
+  });
+});
