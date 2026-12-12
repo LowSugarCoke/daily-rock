@@ -33,6 +33,10 @@ npm run dev
 
 Visit [http://localhost:3000](http://localhost:3000) in your browser. The page will fetch `GET /api/health` from the backend and display the connection status dynamically.
 
+## Service Worker
+
+Production builds register a small hand-written service worker (`frontend/public/sw.js`) that caches the app shell and static assets. It never touches `/api/*` and is not registered under `npm run dev`.
+
 ## Running Tests
 
 We follow Test-Driven Development (TDD) across the entire stack.
