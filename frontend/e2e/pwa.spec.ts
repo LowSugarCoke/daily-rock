@@ -58,4 +58,42 @@ test.describe("PWA", () => {
       )
       .toBe(true);
   });
+
+  test("never caches /api/* responses and still loads History", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    // Reload so this page is controlled by the worker and its requests pass through it.
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true);
+
+    const status = await page.evaluate(async () => {
+      const res = await fetch("/api/history");
+      return res.status;
+    });
+    expect(status).toBe(200);
+
+    await page.goto("/history");
+    await expect(
+      page.getByRole("heading", { name: "Listening History" })
+    ).toBeVisible();
+
+    const cachedUrls = await page.evaluate(async () => {
+      const urls: string[] = [];
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const req of await cache.keys()) urls.push(req.url);
+      }
+      return urls;
+    });
+    expect(cachedUrls.length).toBeGreaterThan(0);
+    expect(
+      cachedUrls.filter((u) => new URL(u).pathname.startsWith("/api"))
+    ).toEqual([]);
+  });
 });
