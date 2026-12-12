@@ -1,5 +1,8 @@
 use axum_test::TestServer;
-use backend::{app, app_with_store, store::FailingStore};
+use backend::{
+    app, app_with_store,
+    store::{FailingStore, StoreOp},
+};
 use http::StatusCode;
 use std::sync::Arc;
 
@@ -41,6 +44,36 @@ async fn app_error_submit_store_failure() {
             .post("/api/ratings")
             .json(&serde_json::json!({
                 "daily_selection_id": "1", "rating": 5
+            }))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn app_error_submit_save_failure() {
+    // Today's song passes the rating checks, then the write itself fails.
+    let store = FailingStore::new().failing(StoreOp::SaveRating, "D1 query failed: private-db");
+    let server = TestServer::new(app_with_store(Arc::new(store)));
+    assert_store_error(
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "1", "rating": 5
+            }))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn app_error_submit_rating_lookup_failure() {
+    // Song 2 isn't today's song, so the handler has to ask whether it was rated before.
+    let store = FailingStore::new().failing(StoreOp::HasRating, "D1 query failed: private-db");
+    let server = TestServer::new(app_with_store(Arc::new(store)));
+    assert_store_error(
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "2", "rating": 5
             }))
             .await,
     );
