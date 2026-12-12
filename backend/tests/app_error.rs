@@ -1,5 +1,5 @@
 use axum_test::TestServer;
-use backend::access::middleware::AccessMode;
+use backend::access::mode::AccessMode;
 use backend::{
     app, app_with_store,
     store::{FailingStore, StoreOp},

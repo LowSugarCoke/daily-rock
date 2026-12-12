@@ -1,5 +1,6 @@
 use access::keys::WorkersKeySource;
-use access::middleware::{require_access, AccessMode};
+use access::middleware::require_access;
+use access::mode::AccessMode;
 use axum::{
     middleware::from_fn_with_state,
     routing::{get, post, put},

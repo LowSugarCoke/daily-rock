@@ -1,16 +1,11 @@
 //! Runs the Cloudflare Access check on API requests.
 //!
 //! The router puts `require_access` in front of every `/api/*` route except
-//! `GET /api/health`. What it does depends on the `AccessMode`, which is chosen
-//! once per request from the Worker's variables:
-//!
-//! - `Enforced`: `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set. The token is checked.
-//! - `Disabled`: `ACCESS_DISABLED` is exactly `true` (local development and CI).
-//! - `Misconfigured`: neither. Every API request fails with 500, so a deploy that
-//!   forgot the variables is closed instead of open.
+//! `GET /api/health`. What it does depends on the `AccessMode` (see `mode`),
+//! which is chosen once per request from the Worker's variables.
 
-use super::keys::AccessKeySource;
-use super::{access_token, verify_access, AccessConfig};
+use super::mode::AccessMode;
+use super::{access_token, verify_access};
 use crate::errors::AppError;
 use axum::{
     extract::{Request, State},
@@ -19,81 +14,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jsonwebtoken::decode_header;
-use std::sync::Arc;
-
-/// How API requests are checked.
-#[derive(Clone)]
-pub enum AccessMode {
-    /// Check the token against Cloudflare's public keys.
-    Enforced {
-        config: Arc<AccessConfig>,
-        keys: Arc<dyn AccessKeySource>,
-    },
-    /// Let every request through (`ACCESS_DISABLED=true`).
-    Disabled,
-    /// The variables are missing or wrong; the text says what is wrong (for the log only).
-    Misconfigured(String),
-}
-
-impl AccessMode {
-    /// Chooses the mode from the Worker's variables.
-    ///
-    /// `make_keys` builds the key source for a team domain; it is only called
-    /// when the mode is `Enforced`.
-    pub fn from_vars(
-        team_domain: Option<&str>,
-        audience: Option<&str>,
-        disabled: Option<&str>,
-        make_keys: impl FnOnce(&str) -> Arc<dyn AccessKeySource>,
-    ) -> Self {
-        if disabled == Some("true") {
-            return Self::Disabled;
-        }
-
-        let team_domain = team_domain
-            .map(normalize_team_domain)
-            .filter(|d| !d.is_empty());
-        let audience = audience.map(str::trim).filter(|a| !a.is_empty());
-
-        let (Some(team_domain), Some(audience)) = (team_domain, audience) else {
-            return Self::Misconfigured(
-                "ACCESS_TEAM_DOMAIN and ACCESS_AUD must both be set \
-                 (or ACCESS_DISABLED=true for local development)"
-                    .to_string(),
-            );
-        };
-        if !is_bare_domain(&team_domain) {
-            return Self::Misconfigured(
-                "ACCESS_TEAM_DOMAIN must be a domain such as dailyrock.cloudflareaccess.com"
-                    .to_string(),
-            );
-        }
-
-        let keys = make_keys(&team_domain);
-        Self::Enforced {
-            config: Arc::new(AccessConfig {
-                team_domain,
-                audience: audience.to_string(),
-            }),
-            keys,
-        }
-    }
-}
-
-/// Accepts `https://team.cloudflareaccess.com/` as well as the bare domain.
-fn normalize_team_domain(raw: &str) -> String {
-    let domain = raw.trim();
-    let domain = domain.strip_prefix("https://").unwrap_or(domain);
-    domain.trim_end_matches('/').to_string()
-}
-
-/// Only letters, digits, dots and dashes: no path, port, or credentials in the URL we download from.
-fn is_bare_domain(domain: &str) -> bool {
-    domain
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-}
-
 /// The middleware: lets the request on to the handler, or answers with the error.
 pub async fn require_access(
     State(mode): State<AccessMode>,
@@ -110,9 +30,7 @@ pub async fn require_access(
 async fn authorize(mode: &AccessMode, headers: &HeaderMap) -> Result<(), AppError> {
     match mode {
         AccessMode::Disabled => Ok(()),
-        AccessMode::Misconfigured(reason) => Err(AppError::Internal(worker::Error::RustError(
-            format!("Cloudflare Access is not configured: {reason}"),
-        ))),
+        AccessMode::Misconfigured(reason) => Err(AppError::Misconfigured(reason.clone())),
         AccessMode::Enforced { config, keys } => {
             let token = access_token(headers).map_err(|_| AppError::Unauthorized)?;
             let kid = decode_header(token)
@@ -142,76 +60,18 @@ async fn authorize(mode: &AccessMode, headers: &HeaderMap) -> Result<(), AppErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::access::keys::{KeyFetchError, KeyFuture};
+    use crate::access::test_support::{InMemoryKeySource, AUD, TEAM};
+    use crate::access::AccessConfig;
     use crate::{app_with_store, store};
     use axum::http::StatusCode;
     use axum_test::TestServer;
-    use jsonwebtoken::{
-        encode, get_current_timestamp, Algorithm, DecodingKey, EncodingKey, Header,
-    };
+    use jsonwebtoken::{encode, get_current_timestamp, Algorithm, EncodingKey, Header};
     use serde_json::{json, Value};
-    use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
 
     const ACCESS_PRIVATE: &str = include_str!("../../test-keys/access.pem");
-    const ACCESS_PUBLIC: &str = include_str!("../../test-keys/access.pub.pem");
     const OTHER_PRIVATE: &str = include_str!("../../test-keys/other.pem");
-
-    const TEAM: &str = "dailyrock.cloudflareaccess.com";
-    const AUD: &str = "daily-rock-aud";
-
-    /// A key source that never touches the network. `published` is what the
-    /// "download" returns; `cached` is what the Worker holds in memory.
-    struct InMemoryKeySource {
-        cached: Mutex<HashMap<String, DecodingKey>>,
-        published: Mutex<HashMap<String, DecodingKey>>,
-        refreshes: AtomicUsize,
-        download_fails: AtomicBool,
-    }
-
-    impl InMemoryKeySource {
-        /// Cloudflare publishes the `access` key under `kid`; nothing is cached yet.
-        fn publishing(kid: &str) -> Arc<Self> {
-            let key = DecodingKey::from_rsa_pem(ACCESS_PUBLIC.as_bytes()).unwrap();
-            Arc::new(Self {
-                cached: Mutex::new(HashMap::new()),
-                published: Mutex::new(HashMap::from([(kid.to_string(), key)])),
-                refreshes: AtomicUsize::new(0),
-                download_fails: AtomicBool::new(false),
-            })
-        }
-
-        /// Pretends an earlier download already cached the published keys.
-        fn already_downloaded(self: Arc<Self>) -> Arc<Self> {
-            *self.cached.lock().unwrap() = self.published.lock().unwrap().clone();
-            self
-        }
-
-        fn refreshes(&self) -> usize {
-            self.refreshes.load(Ordering::SeqCst)
-        }
-    }
-
-    impl AccessKeySource for InMemoryKeySource {
-        fn key_for(&self, kid: &str) -> Option<DecodingKey> {
-            self.cached.lock().unwrap().get(kid).cloned()
-        }
-
-        fn refresh(&self) -> KeyFuture<'_, Result<(), KeyFetchError>> {
-            Box::pin(async move {
-                self.refreshes.fetch_add(1, Ordering::SeqCst);
-                if self.download_fails.load(Ordering::SeqCst) {
-                    return Err(KeyFetchError(
-                        "certs request answered status 502".to_string(),
-                    ));
-                }
-                *self.cached.lock().unwrap() = self.published.lock().unwrap().clone();
-                Ok(())
-            })
-        }
-    }
-
     fn enforced(keys: &Arc<InMemoryKeySource>) -> AccessMode {
         AccessMode::Enforced {
             config: Arc::new(AccessConfig {
@@ -422,11 +282,7 @@ mod tests {
     async fn unknown_kid_triggers_exactly_one_refetch_and_then_passes() {
         let keys = InMemoryKeySource::publishing("kid-1").already_downloaded();
         // Cloudflare rotates: a new key appears next to the old one.
-        let new_key = DecodingKey::from_rsa_pem(ACCESS_PUBLIC.as_bytes()).unwrap();
-        keys.published
-            .lock()
-            .unwrap()
-            .insert("kid-2".to_string(), new_key);
+        keys.publish("kid-2");
         let server = server(enforced(&keys));
 
         server
@@ -583,107 +439,5 @@ mod tests {
             .await;
         post.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
         server.get("/api/health").await.assert_status_ok();
-    }
-
-    // ---- Choosing the mode from the Worker's variables ----
-
-    fn mode_from(team: Option<&str>, aud: Option<&str>, disabled: Option<&str>) -> AccessMode {
-        AccessMode::from_vars(team, aud, disabled, |_domain| {
-            InMemoryKeySource::publishing("kid-1")
-        })
-    }
-
-    fn assert_misconfigured(mode: AccessMode) {
-        assert!(
-            matches!(mode, AccessMode::Misconfigured(_)),
-            "expected Misconfigured"
-        );
-    }
-
-    #[test]
-    fn mode_is_enforced_when_both_vars_are_set() {
-        match mode_from(Some(TEAM), Some(AUD), None) {
-            AccessMode::Enforced { config, .. } => {
-                assert_eq!(config.team_domain, TEAM);
-                assert_eq!(config.audience, AUD);
-            }
-            _ => panic!("expected Enforced"),
-        }
-    }
-
-    #[test]
-    fn mode_cleans_up_a_pasted_team_domain() {
-        for raw in [
-            "https://dailyrock.cloudflareaccess.com/",
-            " dailyrock.cloudflareaccess.com ",
-            "https://dailyrock.cloudflareaccess.com",
-        ] {
-            match mode_from(Some(raw), Some(" daily-rock-aud "), None) {
-                AccessMode::Enforced { config, .. } => {
-                    assert_eq!(config.team_domain, TEAM, "{raw}");
-                    assert_eq!(config.audience, AUD);
-                }
-                _ => panic!("expected Enforced for {raw}"),
-            }
-        }
-    }
-
-    #[test]
-    fn mode_hands_the_cleaned_domain_to_the_key_source() {
-        let seen = Mutex::new(String::new());
-        AccessMode::from_vars(Some("https://a.example.com/"), Some(AUD), None, |domain| {
-            *seen.lock().unwrap() = domain.to_string();
-            InMemoryKeySource::publishing("kid-1")
-        });
-        assert_eq!(*seen.lock().unwrap(), "a.example.com");
-    }
-
-    #[test]
-    fn mode_is_misconfigured_when_a_var_is_missing_or_blank() {
-        assert_misconfigured(mode_from(None, None, None));
-        assert_misconfigured(mode_from(Some(TEAM), None, None));
-        assert_misconfigured(mode_from(None, Some(AUD), None));
-        assert_misconfigured(mode_from(Some("  "), Some(AUD), None));
-        assert_misconfigured(mode_from(Some(TEAM), Some(""), None));
-    }
-
-    #[test]
-    fn mode_is_misconfigured_when_the_team_domain_is_not_a_bare_domain() {
-        for raw in [
-            "evil.com/path",
-            "user@evil.com",
-            "evil.com:8443",
-            "a.com?x=1",
-            "http://dailyrock.cloudflareaccess.com",
-        ] {
-            assert_misconfigured(mode_from(Some(raw), Some(AUD), None));
-        }
-    }
-
-    #[test]
-    fn mode_is_disabled_only_for_the_exact_value_true() {
-        assert!(matches!(
-            mode_from(None, None, Some("true")),
-            AccessMode::Disabled
-        ));
-        for value in ["True", "TRUE", "1", "yes", "false", "", " true"] {
-            assert_misconfigured(mode_from(None, None, Some(value)));
-        }
-    }
-
-    #[test]
-    fn disabled_flag_wins_over_configured_vars() {
-        assert!(matches!(
-            mode_from(Some(TEAM), Some(AUD), Some("true")),
-            AccessMode::Disabled
-        ));
-    }
-
-    #[test]
-    fn a_wrong_disabled_flag_does_not_turn_off_a_configured_check() {
-        assert!(matches!(
-            mode_from(Some(TEAM), Some(AUD), Some("false")),
-            AccessMode::Enforced { .. }
-        ));
     }
 }

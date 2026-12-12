@@ -6,10 +6,15 @@
 //!
 //! - this file checks one token against one key (`verify_access`);
 //! - `keys` finds and caches Cloudflare's public keys;
+//! - `mode` chooses, from the Worker's variables, whether the check runs;
 //! - `middleware` runs the check on every API request.
 
 pub mod keys;
 pub mod middleware;
+pub mod mode;
+
+#[cfg(test)]
+pub mod test_support;
 
 use axum::http::HeaderMap;
 use jsonwebtoken::{decode, errors::ErrorKind, Algorithm, DecodingKey, Validation};
