@@ -166,7 +166,9 @@ describe("Home Component", () => {
       ).not.toBeInTheDocument();
     });
 
-    expect(screen.getByText("All caught up")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "All caught up" })
+    ).toBeInTheDocument();
     expect(
       screen.getByText(
         "You've rated every song so far. New songs will show up here when they're added."
@@ -197,6 +199,12 @@ describe("Home Component", () => {
 
     expect(
       screen.getByText(/Failed to load today's selection/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Failed to load today's selection",
+      })
     ).toBeInTheDocument();
     expect(screen.getByText(/HTTP error! status: 500/i)).toBeInTheDocument();
   });
@@ -508,7 +516,9 @@ describe("Home Component", () => {
 
     // 3. Verification of "no song" view after success
     await waitFor(() => {
-      expect(screen.getByText("All caught up")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { level: 2, name: "All caught up" })
+      ).toBeInTheDocument();
     });
     expect(mockRefresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();

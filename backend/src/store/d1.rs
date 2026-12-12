@@ -38,6 +38,17 @@ pub struct D1HistoryItem {
     pub timestamp: String,
 }
 
+/// The song columns shared by every query that returns a song, after `s.id`. D1 rows
+/// deserialize into `D1Song` and `D1HistoryItem`, so these names must match their fields.
+macro_rules! song_detail_columns {
+    () => {
+        "s.title, s.artist, s.era, s.genre_tags, s.youtube_id, s.album, s.year, s.cover_url, s.cover_color"
+    };
+}
+
+/// Column list for a `songs s` row, in `D1Song` field order.
+const SONG_COLUMNS: &str = concat!("s.id, ", song_detail_columns!());
+
 #[derive(Debug, Deserialize)]
 struct D1RatedId {
     daily_selection_id: String,
@@ -99,13 +110,13 @@ impl D1SongStore {
     // A helper method that performs the D1 database query and deserializes the fields.
     // A query failure is an `Err`; `Ok(None)` means every song has been rated.
     async fn fetch_daily_selection(&self) -> worker::Result<Option<Song>> {
-        let statement = self.db.prepare(
-            "SELECT s.id, s.title, s.artist, s.era, s.genre_tags, s.youtube_id, s.album, s.year, s.cover_url, s.cover_color \
+        let statement = self.db.prepare(format!(
+            "SELECT {SONG_COLUMNS} \
              FROM songs s \
              LEFT JOIN ratings r ON s.id = r.daily_selection_id \
              WHERE r.id IS NULL \
              ORDER BY CAST(s.id AS INTEGER) ASC LIMIT 1",
-        );
+        ));
         Ok(statement.first::<D1Song>(None).await?.map(Song::from))
     }
 }
@@ -144,9 +155,14 @@ impl SongStore for D1SongStore {
         query: HistoryQuery,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
-            let mut sql = "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, s.title, s.artist, s.era, s.genre_tags, s.youtube_id, s.album, s.year, s.cover_url, s.cover_color, r.rating, r.note, r.timestamp \
-                           FROM ratings r \
-                           JOIN songs s ON r.daily_selection_id = s.id".to_string();
+            let mut sql = concat!(
+                "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, ",
+                song_detail_columns!(),
+                ", r.rating, r.note, r.timestamp \
+                 FROM ratings r \
+                 JOIN songs s ON r.daily_selection_id = s.id"
+            )
+            .to_string();
 
             let mut conditions = Vec::new();
             let mut binds: Vec<worker::wasm_bindgen::JsValue> = Vec::new();
@@ -191,9 +207,9 @@ impl SongStore for D1SongStore {
 
     fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
-            let statement = self.db.prepare(
-                "SELECT id, title, artist, era, genre_tags, youtube_id, album, year, cover_url, cover_color                  FROM songs ORDER BY CAST(id AS INTEGER) ASC",
-            );
+            let statement = self.db.prepare(format!(
+                "SELECT {SONG_COLUMNS} FROM songs s ORDER BY CAST(s.id AS INTEGER) ASC"
+            ));
             let d1_songs: Vec<D1Song> = statement.all().await?.results()?;
             Ok(d1_songs.into_iter().map(Song::from).collect())
         }))

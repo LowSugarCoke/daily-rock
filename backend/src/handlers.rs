@@ -88,25 +88,6 @@ pub struct CreateRatingRequest {
     pub note: Option<String>,
 }
 
-/// Only the current daily selection can get a new rating. A song that already has a
-/// rating stays open for re-rating, which updates the existing rating. Any other song,
-/// such as a future one or an unknown id, is rejected.
-async fn ensure_rateable(
-    store: &(dyn crate::store::SongStore + Send + Sync),
-    song_id: &str,
-) -> Result<(), AppError> {
-    let is_current = store
-        .get_daily_selection()
-        .await?
-        .is_some_and(|song| song.id == song_id);
-    if is_current || store.has_rating(song_id.to_string()).await? {
-        return Ok(());
-    }
-    Err(AppError::BadRequest(
-        "Only today's song can be rated".to_string(),
-    ))
-}
-
 pub async fn submit_rating(
     State(state): State<crate::AppState>,
     Json(payload): Json<CreateRatingRequest>,
@@ -119,28 +100,14 @@ pub async fn submit_rating(
     if let Some(ref note) = payload.note {
         validate_note(note)?;
     }
-    ensure_rateable(state.song_store.as_ref(), &payload.daily_selection_id).await?;
-
-    // Generate a simple in-memory rating id
-    let rating_id = {
-        #[cfg(target_arch = "wasm32")]
-        {
-            format!("r_{}", worker::js_sys::Date::now() as u64)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            format!(
-                "r_{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos()
-            )
-        }
-    };
+    if !crate::rating::can_rate(state.song_store.as_ref(), &payload.daily_selection_id).await? {
+        return Err(AppError::BadRequest(
+            "Only today's song can be rated".to_string(),
+        ));
+    }
 
     let rating = crate::store::Rating {
-        id: rating_id,
+        id: crate::rating::new_rating_id(),
         daily_selection_id: payload.daily_selection_id,
         rating: payload.rating,
         note: payload.note,

@@ -10,6 +10,7 @@ pub mod access;
 pub mod errors;
 pub mod handlers;
 pub mod progress;
+pub mod rating;
 pub mod store;
 
 #[derive(Clone)]

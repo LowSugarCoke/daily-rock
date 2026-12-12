@@ -9,36 +9,21 @@ import {
   computeCurrentStreak,
   formatDayMonth,
 } from "@/lib/history-stats";
-import type { HistoryItem } from "@/lib/types";
-import { useHistory } from "@/lib/history-context";
+import {
+  eraOptions as listEras,
+  filterHistory,
+  genresByCount,
+} from "@/lib/history-filter";
+import { useHistory, useRefreshOnMount } from "@/lib/history-context";
 import { ratingWord } from "@/lib/rating";
 import { PenCircle } from "@/components/Diary";
 
 const ALL = "";
 const TOP_GENRES = 12;
 
-// Genres ordered by how often you've heard them, so the ones you know best
-// come first; ties sort by name.
-function genresByCount(
-  items: HistoryItem[]
-): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const tag of items.flatMap((i) => i.genre_tags)) {
-    counts.set(tag, (counts.get(tag) ?? 0) + 1);
-  }
-  return Array.from(counts, ([name, count]) => ({ name, count })).sort(
-    (a, b) => b.count - a.count || a.name.localeCompare(b.name)
-  );
-}
-
-function matchesSearch(item: HistoryItem, query: string): boolean {
-  return [item.title, item.artist, item.album, ...item.genre_tags].some(
-    (field) => field.toLowerCase().includes(query)
-  );
-}
-
 export default function HistoryPage() {
   const { items, loading, error } = useHistory();
+  useRefreshOnMount();
 
   const [search, setSearch] = useState<string>("");
   const [era, setEra] = useState<string>(ALL);
@@ -46,10 +31,7 @@ export default function HistoryPage() {
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
   const [showAllGenres, setShowAllGenres] = useState<boolean>(false);
 
-  const eraOptions = useMemo(
-    () => Array.from(new Set(items.map((i) => i.era))).sort(),
-    [items]
-  );
+  const eraOptions = useMemo(() => listEras(items), [items]);
   const genreOptions = useMemo(() => genresByCount(items), [items]);
   // Only the 12 most-heard genres show until "+N more" is tapped; a selected
   // genre outside the top 12 stays visible so you can see and undo it.
@@ -60,15 +42,10 @@ export default function HistoryPage() {
       );
   const hiddenGenreCount = genreOptions.length - visibleGenres.length;
 
-  const filteredItems = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return items.filter(
-      (item) =>
-        (!era || item.era === era) &&
-        (!genre || item.genre_tags.includes(genre)) &&
-        (!query || matchesSearch(item, query))
-    );
-  }, [items, search, era, genre]);
+  const filteredItems = useMemo(
+    () => filterHistory(items, { search, era, genre }),
+    [items, search, era, genre]
+  );
 
   const songsLogged = items.length;
   const averageRating = computeAverageRating(items);

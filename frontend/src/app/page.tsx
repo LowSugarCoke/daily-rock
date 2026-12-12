@@ -3,7 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { submitRating, useDailySelection } from "@/lib/daily-client";
+import { submitRating } from "@/lib/daily-client";
+import { useDailySelection } from "@/lib/use-daily-selection";
 import { useHistory } from "@/lib/history-context";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
@@ -78,9 +79,9 @@ export default function Home() {
         {error && (
           <div className={`${styles.statusBox} ${styles.error}`}>
             <div className={styles.errorContent}>
-              <h3 className={styles.errorTitle}>
+              <h2 className={styles.errorTitle}>
                 {"Failed to load today's selection"}
-              </h3>
+              </h2>
               <p className={styles.errorMessage}>{error}</p>
             </div>
           </div>
@@ -88,7 +89,7 @@ export default function Home() {
 
         {state.status === "caught-up" && (
           <div className={styles.caughtUp}>
-            <h3 className={styles.caughtUpTitle}>All caught up</h3>
+            <h2 className={styles.caughtUpTitle}>All caught up</h2>
             <p className={styles.caughtUpMessage}>
               {
                 "You've rated every song so far. New songs will show up here when they're added."

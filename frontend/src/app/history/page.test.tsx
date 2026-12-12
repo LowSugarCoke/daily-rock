@@ -1,4 +1,5 @@
 import {
+  act,
   render,
   screen,
   waitFor,
@@ -9,6 +10,9 @@ import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import HistoryPage from "./page";
 import { mockHistory } from "@/test/history-fixture";
 import { HistoryProvider } from "@/lib/history-context";
+
+const okResponse = (body: unknown) =>
+  ({ ok: true, status: 200, json: async () => body }) as Response;
 
 function renderPage() {
   return render(
@@ -54,6 +58,58 @@ describe("HistoryPage", () => {
     await screen.findByText("Whole Lotta Love");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith("/api/history");
+  });
+
+  test("opening History after a failed load fetches again and shows the list", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce(okResponse(mockHistory));
+
+    const { rerender } = render(
+      <HistoryProvider>
+        <p>Today</p>
+      </HistoryProvider>
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    rerender(
+      <HistoryProvider>
+        <HistoryPage />
+      </HistoryProvider>
+    );
+
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText(/Failed to load history/)
+    ).not.toBeInTheDocument();
+  });
+
+  test("opening History after the app loaded refreshes without a loading flash", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(okResponse(mockHistory.slice(1)))
+      .mockResolvedValueOnce(okResponse(mockHistory));
+
+    const { rerender } = render(
+      <HistoryProvider>
+        <p>Today</p>
+      </HistoryProvider>
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    rerender(
+      <HistoryProvider>
+        <HistoryPage />
+      </HistoryProvider>
+    );
+
+    expect(
+      screen.queryByText("Loading your history...")
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Paranoid")).toBeInTheDocument();
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
   });
 
   test("summarises the stats in one line", async () => {

@@ -1,10 +1,8 @@
 import type { HistoryItem } from "./types";
+import { apiFetch } from "./api";
 
 // GET /api/history: every rated song, newest first.
 export async function fetchHistory(): Promise<HistoryItem[]> {
-  const res = await fetch("/api/history");
-  if (!res.ok) {
-    throw new Error(`HTTP error! status: ${res.status}`);
-  }
+  const res = await apiFetch("/api/history");
   return res.json();
 }

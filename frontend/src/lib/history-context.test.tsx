@@ -1,6 +1,16 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { HistoryProvider, useHistory } from "./history-context";
+import {
+  HistoryProvider,
+  useHistory,
+  useRefreshOnMount,
+} from "./history-context";
 import { mockHistory } from "@/test/history-fixture";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -129,6 +139,125 @@ describe("HistoryProvider", () => {
     expect(result.current.items).toEqual(mockHistory);
   });
 
+  test("a failed first load recovers on refresh()", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(respondWith({}, 503))
+      .mockResolvedValueOnce(respondWith(mockHistory));
+
+    const { result } = renderHook(() => useHistory(), { wrapper });
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.items).toEqual(mockHistory);
+    expect(result.current.error).toBeNull();
+    expect(result.current.loading).toBe(false);
+  });
+
+  describe("when the tab becomes visible", () => {
+    function setVisibility(state: DocumentVisibilityState) {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    test("fetches the history again", async () => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(respondWith(mockHistory.slice(1)))
+        .mockResolvedValueOnce(respondWith(mockHistory));
+
+      const { result } = renderHook(() => useHistory(), { wrapper });
+      await waitFor(() => expect(result.current.items).toHaveLength(2));
+
+      await act(async () => {
+        setVisibility("visible");
+      });
+
+      await waitFor(() => expect(result.current.items).toHaveLength(3));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("does nothing while the tab is hidden", async () => {
+      vi.mocked(fetch).mockResolvedValue(respondWith(mockHistory));
+
+      const { result } = renderHook(() => useHistory(), { wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      await act(async () => {
+        setVisibility("hidden");
+      });
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    test("stops listening once the provider unmounts", async () => {
+      vi.mocked(fetch).mockResolvedValue(respondWith(mockHistory));
+
+      const { result, unmount } = renderHook(() => useHistory(), { wrapper });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      unmount();
+
+      setVisibility("visible");
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("useRefreshOnMount", () => {
+    function Page() {
+      useRefreshOnMount();
+      const { items, error } = useHistory();
+      return <p>{error ?? `${items.length} songs`}</p>;
+    }
+
+    function App({ open }: { open: boolean }) {
+      return <HistoryProvider>{open && <Page />}</HistoryProvider>;
+    }
+
+    test("does not repeat the first fetch when the page opens during it", async () => {
+      vi.mocked(fetch).mockResolvedValue(respondWith(mockHistory));
+
+      render(<App open />);
+
+      expect(await screen.findByText("3 songs")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    test("fetches again when the page opens after the history loaded", async () => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(respondWith(mockHistory.slice(1)))
+        .mockResolvedValueOnce(respondWith(mockHistory));
+
+      const { rerender } = render(<App open={false} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+      rerender(<App open />);
+
+      expect(await screen.findByText("3 songs")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("recovers from a failed first load when the page opens", async () => {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(respondWith({}, 503))
+        .mockResolvedValueOnce(respondWith(mockHistory));
+
+      const { rerender } = render(<App open={false} />);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      // Let the failure land before the page opens.
+      await act(async () => {});
+
+      rerender(<App open />);
+
+      expect(await screen.findByText("3 songs")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+  });
   test("useHistory outside the provider says what is missing", () => {
     expect(() => renderHook(() => useHistory())).toThrow(
       "useHistory must be used inside a HistoryProvider"

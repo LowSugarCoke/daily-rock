@@ -25,8 +25,9 @@ export interface HistoryContextValue extends HistoryState {
 
 const HistoryContext = createContext<HistoryContextValue | null>(null);
 
-// Holds the listening history for the whole app: fetched once on mount and
-// again on refresh(), so every page and the header streak share one copy.
+// Holds the listening history for the whole app: fetched on mount, again on
+// refresh(), and again whenever the tab becomes visible, so every page and the
+// header streak share one copy that does not go stale or stay failed.
 export function HistoryProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<HistoryState>({
     items: [],
@@ -66,6 +67,15 @@ export function HistoryProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refresh]);
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [refresh]);
+
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
 
   return (
@@ -79,4 +89,16 @@ export function useHistory(): HistoryContextValue {
     throw new Error("useHistory must be used inside a HistoryProvider");
   }
   return value;
+}
+
+// For pages that show the history: fetch it again when the page opens, so a
+// stale copy or an earlier failure heals. Skipped when the page opens while
+// the provider's first fetch is still in flight, which would only repeat it.
+export function useRefreshOnMount(): void {
+  const { loading, refresh } = useHistory();
+  const loadingOnMount = useRef(loading);
+
+  useEffect(() => {
+    if (!loadingOnMount.current) void refresh();
+  }, [refresh]);
 }

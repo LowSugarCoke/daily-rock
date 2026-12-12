@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import HistoryEntryPage from "./page";
 import { mockHistory } from "@/test/history-fixture";
@@ -111,5 +111,43 @@ describe("HistoryEntryPage", () => {
 
     expect(await screen.findByText("Paranoid")).toBeInTheDocument();
     expect(screen.getByText("No notes that day.")).toBeInTheDocument();
+  });
+
+  test("fetches the history once when opened directly", async () => {
+    renderPage();
+
+    await screen.findByText("Whole Lotta Love");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test("refreshes a stale history when opened after the app loaded", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => mockHistory,
+      } as Response);
+
+    const { rerender } = render(
+      <HistoryProvider>
+        <p>Today</p>
+      </HistoryProvider>
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    rerender(
+      <HistoryProvider>
+        <HistoryEntryPage />
+      </HistoryProvider>
+    );
+
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

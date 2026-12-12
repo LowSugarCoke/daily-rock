@@ -133,7 +133,7 @@ test.describe("Daily Rock Home Page", () => {
     // Verify error UI state is correctly displayed
     const errorBox = page.locator("[class*='statusBox'][class*='error']");
     await expect(errorBox).toBeVisible();
-    await expect(errorBox.locator("h3")).toHaveText(
+    await expect(errorBox.locator("h2")).toHaveText(
       "Failed to load today's selection"
     );
     await expect(errorBox.locator("p")).toHaveText("HTTP error! status: 500");
