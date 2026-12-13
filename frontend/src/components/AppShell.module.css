@@ -5,6 +5,21 @@
   flex-direction: column;
 }
 
+.header {
+  /* iOS 26 blurs the top of an installed Home Screen web app unless WebKit finds
+     a fixed/sticky element at the top centre that is at least 90% of the
+     viewport wide, has an opaque background-color (alpha >= 0.75) and no
+     backdrop-filter (issue #64). So the header is sticky, spans the full width
+     (the 1120px column lives in .bar) and paints the same opaque page colour,
+     fading with it when the cover tint changes. */
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  width: 100%;
+  background-color: var(--bg);
+  transition: background-color 400ms ease;
+}
+
 .bar {
   display: flex;
   align-items: center;

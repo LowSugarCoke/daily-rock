@@ -31,7 +31,7 @@ test.describe("safe-area insets", () => {
 
   test("without insets the header is unchanged", async ({ page }) => {
     await page.goto("/");
-    const header = page.locator("header");
+    const header = page.locator("header > div");
     await expect(header).toHaveCSS("padding-top", "0px");
     await expect(header).toHaveCSS("height", "64px");
     const tab = page.getByRole("link", { name: "Today" });
@@ -43,7 +43,7 @@ test.describe("safe-area insets", () => {
   }) => {
     await page.goto("/");
     await simulate(page, ":root { --safe-top: 59px; }");
-    const header = page.locator("header");
+    const header = page.locator("header > div");
     await expect(header).toHaveCSS("padding-top", "59px");
     await expect(header).toHaveCSS("height", "123px"); // 64 + 59
     for (const name of ["Today", "History"]) {
@@ -80,7 +80,7 @@ test.describe("safe-area insets", () => {
     await page.setViewportSize({ width: 844, height: 390 });
     await page.goto("/");
     await simulate(page, ":root { --safe-left: 59px; --safe-right: 47px; }");
-    const header = page.locator("header");
+    const header = page.locator("header > div");
     await expect(header).toHaveCSS("padding-left", "59px");
     await expect(header).toHaveCSS("padding-right", "47px");
     const main = page.locator("header + div > div").first();
@@ -95,8 +95,14 @@ test.describe("safe-area insets", () => {
       const main = page.locator("header + div > div").first();
       await expect(main).toHaveCSS("padding-left", "32px");
       await expect(main).toHaveCSS("padding-right", "32px");
-      await expect(page.locator("header")).toHaveCSS("padding-left", "32px");
-      await expect(page.locator("header")).toHaveCSS("padding-right", "32px");
+      await expect(page.locator("header > div")).toHaveCSS(
+        "padding-left",
+        "32px"
+      );
+      await expect(page.locator("header > div")).toHaveCSS(
+        "padding-right",
+        "32px"
+      );
     }
   });
 
@@ -107,8 +113,14 @@ test.describe("safe-area insets", () => {
       const main = page.locator("header + div > div").first();
       await expect(main).toHaveCSS("padding-left", "16px");
       await expect(main).toHaveCSS("padding-right", "16px");
-      await expect(page.locator("header")).toHaveCSS("padding-left", "16px");
-      await expect(page.locator("header")).toHaveCSS("padding-right", "16px");
+      await expect(page.locator("header > div")).toHaveCSS(
+        "padding-left",
+        "16px"
+      );
+      await expect(page.locator("header > div")).toHaveCSS(
+        "padding-right",
+        "16px"
+      );
     }
   });
   test("a small side inset never shrinks the existing gutter", async ({
@@ -116,7 +128,10 @@ test.describe("safe-area insets", () => {
   }) => {
     await page.goto("/");
     await simulate(page, ":root { --safe-left: 10px; --safe-right: 10px; }");
-    await expect(page.locator("header")).toHaveCSS("padding-left", "32px");
+    await expect(page.locator("header > div")).toHaveCSS(
+      "padding-left",
+      "32px"
+    );
   });
 
   test("a bottom inset adds room under the content for the home indicator", async ({

@@ -28,29 +28,31 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={styles.shell}>
-      <header className={styles.bar}>
-        <h1 className={styles.brandWord}>Daily Rock</h1>
-        <nav className={styles.tabs} aria-label="Main">
-          {TABS.map(({ href, label }) => {
-            const isActive =
-              href === "/" ? pathname === "/" : pathname.startsWith(href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={isActive ? "page" : undefined}
-                className={`${styles.tab} ${isActive ? styles.tabActive : ""}`}
-              >
-                {label}
-              </Link>
-            );
-          })}
-        </nav>
-        {streak !== null && streak > 0 && (
-          <span className={styles.streak}>
-            <span>{streak}</span> day streak
-          </span>
-        )}
+      <header className={styles.header}>
+        <div className={styles.bar}>
+          <h1 className={styles.brandWord}>Daily Rock</h1>
+          <nav className={styles.tabs} aria-label="Main">
+            {TABS.map(({ href, label }) => {
+              const isActive =
+                href === "/" ? pathname === "/" : pathname.startsWith(href);
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`${styles.tab} ${isActive ? styles.tabActive : ""}`}
+                >
+                  {label}
+                </Link>
+              );
+            })}
+          </nav>
+          {streak !== null && streak > 0 && (
+            <span className={styles.streak}>
+              <span>{streak}</span> day streak
+            </span>
+          )}
+        </div>
       </header>
       <div className={styles.body}>{children}</div>
     </div>
