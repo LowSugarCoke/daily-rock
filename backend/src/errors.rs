@@ -1,13 +1,22 @@
 use axum::{
-    http::StatusCode,
+    http::{HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
+
+/// The header that carries a machine-readable code next to an error's message, for the
+/// few errors a client reacts to (the body stays a plain JSON string).
+pub const ERROR_CODE_HEADER: &str = "x-error-code";
+/// `ERROR_CODE_HEADER` value of a new rating refused because one was already made today.
+pub const ALREADY_RATED_TODAY_CODE: &str = "already-rated-today";
 
 /// Errors shared by the Daily Rock handlers.
 #[derive(Debug)]
 pub enum AppError {
     BadRequest(String),
+    /// A new song was rated while today's Daily Selection is already rated: 400 with the
+    /// "come back tomorrow" message and the `already-rated-today` error code.
+    AlreadyRatedToday,
     NotFound(String),
     /// The request has no valid Cloudflare Access token. Carries no details.
     Unauthorized,
@@ -35,8 +44,16 @@ impl From<worker::Error> for AppError {
 /// server instead.
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let mut code = None;
         let (status, message) = match self {
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
+            Self::AlreadyRatedToday => {
+                code = Some(ALREADY_RATED_TODAY_CODE);
+                (
+                    StatusCode::BAD_REQUEST,
+                    crate::handlers::ALREADY_RATED_TODAY.to_string(),
+                )
+            }
             Self::NotFound(message) => (StatusCode::NOT_FOUND, message),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized".to_string()),
             Self::Unavailable(cause) => {
@@ -62,7 +79,14 @@ impl IntoResponse for AppError {
             }
         };
 
-        (status, Json(message)).into_response()
+        let mut response = (status, Json(message)).into_response();
+        if let Some(code) = code {
+            response.headers_mut().insert(
+                HeaderName::from_static(ERROR_CODE_HEADER),
+                HeaderValue::from_static(code),
+            );
+        }
+        response
     }
 }
 
@@ -96,6 +120,25 @@ mod tests {
             "評分 \"6\" 不在 1-5 範圍\n請重試",
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn app_error_already_rated_today_is_a_400_with_a_code_header() {
+        let response = AppError::AlreadyRatedToday.into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.headers()[ERROR_CODE_HEADER],
+            ALREADY_RATED_TODAY_CODE
+        );
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: String = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, crate::handlers::ALREADY_RATED_TODAY);
+    }
+
+    #[tokio::test]
+    async fn app_error_other_errors_carry_no_code_header() {
+        let response = AppError::BadRequest("nope".to_string()).into_response();
+        assert!(response.headers().get(ERROR_CODE_HEADER).is_none());
     }
 
     #[tokio::test]

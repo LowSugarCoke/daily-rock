@@ -5,20 +5,33 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
  * same /api/* proxy the app uses. They exercise the D1 SQL paths that the
  * Rust unit tests (in-memory store) cannot reach.
  *
- * Only the current daily selection can be rated. The tests therefore rate the
- * selection that is current when the first test runs (that song stays open for
- * re-rating afterwards, so the rest of the file keeps using it) and the file
- * advances the local database by exactly one song. A rating cannot be deleted
- * through the API; remove the new row from the local D1 after a run.
+ * Only the current daily selection can be rated, and only one new song per
+ * Toronto calendar day. The tests therefore rate the selection that is current
+ * when the first test runs (that song stays today's selection, and open for
+ * re-rating, for the rest of the day, so the rest of the file keeps using it)
+ * and the file adds exactly one rating to the local database. A rating cannot
+ * be deleted through the API; remove the new row from the local D1 after a run.
+ * The next Toronto midnight cannot be reached from here; the router tests in
+ * backend/tests/daily_unlock.rs move a clock across it.
  *
  * home.spec.ts reads the current daily selection from the API instead of
  * hard-coding a song, so the two files do not depend on each other. The config
  * runs them one after the other (workers: 1).
  */
 const ORIGINAL_NOTE = "api.spec original note";
-const ONLY_TODAYS_SONG = "Only today's song can be rated";
+const ALREADY_RATED_TODAY =
+  "Today's song is already rated. The next song unlocks tomorrow.";
 
-type DailySelection = { id: string; title: string; genre_tags: string[] };
+type DailySelection = {
+  id: string;
+  title: string;
+  genre_tags: string[];
+  rated_today: boolean;
+  rating: number | null;
+  note: string | null;
+  has_next_song: boolean;
+  unlocks_at: string | null;
+};
 
 type HistoryItem = {
   rating_id: string;
@@ -76,6 +89,9 @@ test.describe("Ratings API (D1)", () => {
     expect(song.id).toBeTruthy();
     expect(song.title).toBeTruthy();
     expect(Array.isArray(song.genre_tags)).toBe(true);
+    expect(typeof song.rated_today).toBe("boolean");
+    // Unrated songs have no unlock time yet; rated ones carry the next Toronto midnight.
+    if (!song.rated_today) expect(song.unlocks_at).toBeNull();
   });
 
   test("POST /api/ratings saves a rating for the current daily selection", async ({
@@ -89,9 +105,42 @@ test.describe("Ratings API (D1)", () => {
     expect(item.note).toBe(ORIGINAL_NOTE);
     expect(item.rating_id).toBeTruthy();
 
-    // The rated song is no longer the daily selection.
-    const next = await getDailySelection(request);
-    expect(next.id).not.toBe(current.id);
+    // One song a day: the rated song stays today's selection, marked as rated
+    // with its rating and note. The next song waits for the next day.
+    const after = await getDailySelection(request);
+    expect(after.id).toBe(current.id);
+    expect(after.rated_today).toBe(true);
+    expect(after.rating).toBe(3);
+    expect(after.note).toBe(ORIGINAL_NOTE);
+    // The next song unlocks at a Toronto midnight: an ISO UTC instant in the next 25 hours.
+    expect(after.unlocks_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
+    const untilUnlock = Date.parse(after.unlocks_at as string) - Date.now();
+    expect(untilUnlock).toBeGreaterThan(0);
+    expect(untilUnlock).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
+    // The response still carries the song's own fields.
+    expect(after.title).toBe(current.title);
+  });
+
+  test("POST /api/ratings for another new song is rejected after today's rating", async ({
+    request,
+  }) => {
+    await rateSong(request);
+    const rated = new Set((await getHistory(request)).map((i) => i.song_id));
+    const nextId = [1, 2, 3, 4, 5]
+      .map((n) => String(Number(ratedSongId) + n))
+      .find((id) => Number(id) <= 100 && !rated.has(id));
+    test.skip(!nextId, "no unrated song after today's");
+
+    const response = await request.post("/api/ratings", {
+      data: { daily_selection_id: nextId, rating: 5 },
+    });
+    expect(response.status()).toBe(400);
+    expect(await response.json()).toBe(ALREADY_RATED_TODAY);
+    // The page tells this refusal from the others by its code.
+    expect(response.headers()["x-error-code"]).toBe("already-rated-today");
+    expect((await getHistory(request)).map((i) => i.song_id)).not.toContain(
+      nextId
+    );
   });
 
   test("POST /api/ratings again for a rated song updates its rating", async ({
@@ -143,6 +192,7 @@ test.describe("Ratings API (D1)", () => {
   test("POST /api/ratings for a future song is rejected with 400", async ({
     request,
   }) => {
+    await rateSong(request);
     const current = await getDailySelection(request);
     const rated = new Set((await getHistory(request)).map((i) => i.song_id));
     // The last songs of the catalog are far in the future of a local database.
@@ -155,7 +205,8 @@ test.describe("Ratings API (D1)", () => {
       data: { daily_selection_id: futureId, rating: 5 },
     });
     expect(response.status()).toBe(400);
-    expect(await response.json()).toBe(ONLY_TODAYS_SONG);
+    // Today's song is rated, so any new song waits for tomorrow.
+    expect(await response.json()).toBe(ALREADY_RATED_TODAY);
 
     const after = await getHistory(request);
     expect(after.map((i) => i.song_id)).not.toContain(futureId);
@@ -169,7 +220,7 @@ test.describe("Ratings API (D1)", () => {
       data: { daily_selection_id: "no-such-song", rating: 5 },
     });
     expect(response.status()).toBe(400);
-    expect(await response.json()).toBe(ONLY_TODAYS_SONG);
+    expect(typeof (await response.json())).toBe("string");
   });
 
   test("PUT /api/ratings/{id} with only a rating keeps the note", async ({

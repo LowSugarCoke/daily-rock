@@ -389,8 +389,8 @@ describe("Home Component", () => {
     });
   });
 
-  test("successfully submits rating and note, and re-fetches to load the next song", async () => {
-    let callCount = 0;
+  test("submitting keeps today's song on the page, rated, with the next song unlocking tomorrow", async () => {
+    let selectionCalls = 0;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const urlStr = typeof url === "string" ? url : (url as Request).url || "";
       if (urlStr.includes("/api/ratings") && init?.method === "POST") {
@@ -405,138 +405,443 @@ describe("Home Component", () => {
         } as Response;
       }
       if (urlStr.includes("/api/daily_selection")) {
-        callCount++;
-        const returnedSong = callCount === 1 ? mockSong : mockNextSong;
-        return {
-          ok: true,
-          status: 200,
-          json: async () => returnedSong,
-        } as Response;
+        selectionCalls++;
+        // The API keeps answering with the same song, now rated, for the rest of the day.
+        const payload =
+          selectionCalls === 1
+            ? mockSong
+            : {
+                ...mockSong,
+                rated_today: true,
+                rating: 5,
+                note: "Incredible guitar solo!",
+                has_next_song: true,
+              };
+        return { ok: true, status: 200, json: async () => payload } as Response;
       }
       return { ok: false, status: 404 } as Response;
     });
 
     render(<Home />);
 
-    // 1. Initial song loading
-    await waitFor(() => {
-      expect(
-        screen.queryByText("Loading today's selection...")
-      ).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
+    // 1. Today's song, not rated yet
+    expect(await screen.findByText("Johnny B. Goode")).toBeInTheDocument();
+    expect(screen.getByText("Rate this Song")).toBeInTheDocument();
 
-    // 2. Click 5 stars
-    const star5 = screen.getByLabelText("Rate 5 stars");
-    fireEvent.click(star5);
-
-    // 3. Type note
-    const noteTextarea = screen.getByPlaceholderText(
-      "Add private notes about this song (optional)..."
+    // 2. Rate it and write a note
+    fireEvent.click(screen.getByLabelText("Rate 5 stars"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "Add private notes about this song (optional)..."
+      ),
+      { target: { value: "Incredible guitar solo!" } }
     );
-    fireEvent.change(noteTextarea, {
-      target: { value: "Incredible guitar solo!" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
 
-    // 4. Submit
-    const submitBtn = screen.getByRole("button", { name: /Save to diary/i });
-    fireEvent.click(submitBtn);
-
-    // 5. Verification of success message and transition to next song
-    await waitFor(() => {
-      expect(
-        screen.getByText("Success! Loading next selection...")
-      ).toBeInTheDocument();
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText("Whole Lotta Love")).toBeInTheDocument();
-    });
-    // The header streak is told to refresh once the rating is saved.
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Led Zeppelin")).toBeInTheDocument();
-    expect(screen.getByText("1960s")).toBeInTheDocument();
-    expect(screen.getByText("Hard Rock")).toBeInTheDocument();
-    expect(screen.getByText("Classic Rock")).toBeInTheDocument();
-    expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();
-
-    // The player switched to the next song and the old one is gone
-    const nextPlayer = screen.getByTitle("Whole Lotta Love - Led Zeppelin");
-    expect(nextPlayer.tagName).toBe("IFRAME");
-    expect(nextPlayer).toHaveAttribute(
-      "src",
-      `https://www.youtube-nocookie.com/embed/${mockNextSong.youtube_id}`
-    );
+    // 3. The form is replaced by the rating, and nothing new is loaded
     expect(
-      screen.queryByTitle("Johnny B. Goode - Chuck Berry")
+      await screen.findByText("Next song unlocks tomorrow.")
+    ).toBeVisible();
+    expect(
+      screen.getByRole("img", { name: "Your rating: Classic" })
+    ).toBeVisible();
+    expect(screen.getByText("Incredible guitar solo!")).toBeVisible();
+    expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Save to diary/i })
     ).not.toBeInTheDocument();
-    expect(document.querySelectorAll("iframe")).toHaveLength(1);
-
-    // The rating form and note field should be cleared on the newly mounted element
-    const noteTextareaAfter = screen.getByPlaceholderText(
-      "Add private notes about this song (optional)..."
-    );
-    expect(noteTextareaAfter).toHaveValue("");
-  });
-
-  test("saving the last song refreshes the history and ends on all caught up", async () => {
-    let callCount = 0;
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
-      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
-        return {
-          ok: true,
-          status: 201,
-          json: async () => "Rating saved",
-        } as Response;
-      }
-      if (urlStr.includes("/api/daily_selection")) {
-        callCount++;
-        if (callCount === 1) {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => mockSong,
-          } as Response;
-        } else {
-          return {
-            ok: false,
-            status: 404,
-            json: async () => "No song found",
-          } as Response;
-        }
-      }
-      return { ok: false, status: 404 } as Response;
-    });
-
-    render(<Home />);
-
-    // 1. Initial song loading
-    await waitFor(() => {
-      expect(
-        screen.queryByText("Loading today's selection...")
-      ).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
-
-    // 2. Click 5 stars and submit
-    const star5 = screen.getByLabelText("Rate 5 stars");
-    fireEvent.click(star5);
-
-    const submitBtn = screen.getByRole("button", { name: /Save to diary/i });
-    fireEvent.click(submitBtn);
-
-    // 3. Verification of "no song" view after success
-    await waitFor(() => {
-      expect(
-        screen.getByRole("heading", { level: 2, name: "All caught up" })
-      ).toBeInTheDocument();
-    });
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Success! Loading next selection...")
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("Whole Lotta Love")).not.toBeInTheDocument();
+
+    // Same song, same player, and the header streak is told to refresh.
+    expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
+    expect(screen.getByTitle("Johnny B. Goode - Chuck Berry")).toHaveAttribute(
+      "src",
+      "https://www.youtube-nocookie.com/embed/T38v3-SSGcM"
+    );
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+
+    // The API's own answer confirms it, without a loading flash in between.
+    await waitFor(() => expect(selectionCalls).toBe(2));
+    expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
+    expect(
+      screen.queryByText("Loading today's selection...")
+    ).not.toBeInTheDocument();
+  });
+
+  test("shows the rating at once, but not the unlock message until the API says whether a song is waiting", async () => {
+    let resolveConfirm: (value: Response) => void = () => {};
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => "ok" } as Response;
+      }
+      selectionCalls++;
+      if (selectionCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => mockSong,
+        } as Response;
+      }
+      return new Promise<Response>((resolve) => {
+        resolveConfirm = resolve;
+      });
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 3 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    // The rating shows at once; whether another song waits is still unknown.
+    expect(
+      await screen.findByRole("img", { name: "Your rating: Good" })
+    ).toBeVisible();
+    await waitFor(() => expect(selectionCalls).toBe(2));
+    expect(screen.getByText("No notes today.")).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // The API answers: the last song of the catalog, so there is nothing to unlock.
+    resolveConfirm({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...mockSong,
+        rated_today: true,
+        rating: 3,
+        note: null,
+        has_next_song: false,
+      }),
+    } as Response);
+    expect(await screen.findByText(/That was the last song/)).toBeVisible();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
+  });
+
+  test("shows the rating at once even when the confirming request fails", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => "ok" } as Response;
+      }
+      selectionCalls++;
+      if (selectionCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => mockSong,
+        } as Response;
+      }
+      throw new Error("offline");
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 3 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    expect(await screen.findByText("No notes today.")).toBeVisible();
+    await waitFor(() => expect(selectionCalls).toBe(2));
+    // The failed confirmation keeps the rated song on screen, without a guess
+    // about tomorrow.
+    expect(
+      screen.getByRole("img", { name: "Your rating: Good" })
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Failed to load/)).not.toBeInTheDocument();
+  });
+
+  test("a song rated earlier today opens as done, with no form", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...mockSong,
+        rated_today: true,
+        rating: 4,
+        note: "Heard it on the way to work",
+        has_next_song: true,
+      }),
+    } as Response);
+
+    render(<Home />);
+
+    expect(await screen.findByText("Johnny B. Goode")).toBeInTheDocument();
+    expect(screen.getByText("Today's Selection")).toBeInTheDocument();
+    expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
+    expect(
+      screen.getByRole("img", { name: "Your rating: Great" })
+    ).toBeVisible();
+    expect(screen.getByText("Heard it on the way to work")).toBeVisible();
+    expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Rate 4 stars")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Save to diary/i })
+    ).not.toBeInTheDocument();
+    // The song can still be played again.
+    expect(
+      screen.getByTitle("Johnny B. Goode - Chuck Berry")
+    ).toBeInTheDocument();
+    // The "Day N" label still shows the song number.
+    expect(
+      screen.getByText(/^[A-Z][a-z]{2} \d{1,2} · Day 1$/)
+    ).toBeInTheDocument();
+  });
+
+  test("a rated song without a note says so", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...mockSong,
+        rated_today: true,
+        rating: 2,
+        note: null,
+        has_next_song: true,
+      }),
+    } as Response);
+
+    render(<Home />);
+
+    expect(await screen.findByText("No notes today.")).toBeVisible();
+    expect(screen.getByRole("img", { name: "Your rating: Meh" })).toBeVisible();
+  });
+
+  test("the last song of the catalog, once rated, says there is no next song", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...mockSong,
+        rated_today: true,
+        rating: 5,
+        note: null,
+        has_next_song: false,
+      }),
+    } as Response);
+
+    render(<Home />);
+
+    expect(await screen.findByText(/That was the last song/)).toBeVisible();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
+  });
+
+  test("shows the next song when the tab comes back after midnight", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async () => {
+      selectionCalls++;
+      const payload =
+        selectionCalls === 1
+          ? {
+              ...mockSong,
+              rated_today: true,
+              rating: 4,
+              note: null,
+              has_next_song: true,
+            }
+          : { ...mockNextSong, rated_today: false, rating: null, note: null };
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+
+    render(<Home />);
+    expect(
+      await screen.findByText("Next song unlocks tomorrow.")
+    ).toBeVisible();
+
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(screen.getByText("Rate this Song")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Johnny B. Goode")).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  test("switches to the rated song when the API says today's song was already rated elsewhere", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return new Response(
+          '"Today\'s song is already rated. The next song unlocks tomorrow."',
+          { status: 400, headers: { "x-error-code": "already-rated-today" } }
+        );
+      }
+      selectionCalls++;
+      // Another tab rated a different song since this page loaded.
+      const payload =
+        selectionCalls === 1
+          ? mockSong
+          : {
+              ...mockNextSong,
+              rated_today: true,
+              rating: 4,
+              note: "From the other tab",
+              has_next_song: true,
+              unlocks_at: "2026-12-13T05:00:00Z",
+            };
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 4 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(screen.getByText("From the other tab")).toBeVisible();
+    expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
+    expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  test("keeps the form and shows the message for a 400 that is not the already-rated refusal", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return new Response('"Only today\'s song can be rated"', {
+          status: 400,
+        });
+      }
+      selectionCalls++;
+      return { ok: true, status: 200, json: async () => mockSong } as Response;
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 4 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    expect(
+      await screen.findByText("Only today's song can be rated")
+    ).toBeInTheDocument();
+    expect(screen.getByText("Rate this Song")).toBeInTheDocument();
+    // No second load of the selection.
+    expect(selectionCalls).toBe(1);
+  });
+  test("keeps the same player and cover mounted through saving and the follow-up refresh", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => "ok" } as Response;
+      }
+      selectionCalls++;
+      const payload =
+        selectionCalls === 1
+          ? mockSong
+          : {
+              ...mockSong,
+              rated_today: true,
+              rating: 5,
+              note: null,
+              has_next_song: true,
+              unlocks_at: "2026-12-13T05:00:00Z",
+            };
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+
+    render(<Home />);
+    const player = await screen.findByTitle("Johnny B. Goode - Chuck Berry");
+    const cover = screen.getByAltText("Berry Is On Top cover");
+    const playerSrc = player.getAttribute("src");
+
+    fireEvent.click(screen.getByLabelText("Rate 5 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    // Rated at once: the music being listened to must not restart.
+    expect(
+      await screen.findByRole("img", { name: "Your rating: Classic" })
+    ).toBeVisible();
+    expect(screen.getByTitle("Johnny B. Goode - Chuck Berry")).toBe(player);
+    expect(screen.getByAltText("Berry Is On Top cover")).toBe(cover);
+
+    // And again once the API's own answer has landed.
+    await waitFor(() => expect(selectionCalls).toBe(2));
+    expect(
+      await screen.findByText("Next song unlocks tomorrow.")
+    ).toBeVisible();
+    expect(screen.getByTitle("Johnny B. Goode - Chuck Berry")).toBe(player);
+    expect(screen.getByAltText("Berry Is On Top cover")).toBe(cover);
+    expect(player.isConnected).toBe(true);
+    expect(cover.isConnected).toBe(true);
+    expect(player.getAttribute("src")).toBe(playerSrc);
+    expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  test("an already-rated refusal leaves no stale form behind once the next day's song comes", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return new Response('"Today\'s song is already rated."', {
+          status: 400,
+          headers: { "x-error-code": "already-rated-today" },
+        });
+      }
+      selectionCalls++;
+      const payload =
+        selectionCalls === 1
+          ? mockSong
+          : selectionCalls === 2
+            ? {
+                ...mockSong,
+                rated_today: true,
+                rating: 2,
+                note: "From the other tab",
+                has_next_song: true,
+                unlocks_at: "2026-12-13T05:00:00Z",
+              }
+            : { ...mockNextSong, rated_today: false, rating: null, note: null };
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 4 stars"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "Add private notes about this song (optional)..."
+      ),
+      { target: { value: "Typed before the refusal" } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    // The page switches to what the other tab rated, with no error on show.
+    expect(await screen.findByText("From the other tab")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // Next day: a new song with a clean form.
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(
+        "Add private notes about this song (optional)..."
+      )
+    ).toHaveValue("");
+    for (let i = 1; i <= 5; i++) {
+      expect(
+        screen.getByLabelText(`Rate ${i} star${i > 1 ? "s" : ""}`)
+      ).toHaveAttribute("aria-pressed", "false");
+    }
+    vi.restoreAllMocks();
   });
 
   test("does not refresh the history when saving fails", async () => {

@@ -11,6 +11,21 @@ export interface Song {
   cover_color: string;
 }
 
+// GET /api/daily_selection: today's song plus where today's listen stands. One
+// song unlocks per Toronto calendar day, so once it is rated it stays here,
+// marked as done, until the next midnight.
+export interface DailySelection extends Song {
+  rated_today: boolean;
+  // The rating and note left on the song today; null until it is rated.
+  rating: number | null;
+  note: string | null;
+  // False after the last song of the catalog: nothing unlocks tomorrow.
+  has_next_song: boolean;
+  // When the next song unlocks: the next Toronto midnight, as an ISO 8601 UTC
+  // instant. null until the song is rated.
+  unlocks_at: string | null;
+}
+
 // One rated song from /api/history: the song's fields (keyed by `song_id`
 // instead of `id`) plus the rating and note left on it.
 export interface HistoryItem extends Omit<Song, "id"> {

@@ -3,31 +3,72 @@
 import { useState } from "react";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { submitRating } from "@/lib/daily-client";
-import { useDailySelection } from "@/lib/use-daily-selection";
+import { isAlreadyRatedToday, submitRating } from "@/lib/daily-client";
+import { useDailySelection, type RatedToday } from "@/lib/use-daily-selection";
 import { useHistory } from "@/lib/history-context";
+import type { Song } from "@/lib/types";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
-import { NoteCard, NoteInput, RatingScale } from "@/components/Diary";
+import {
+  HandwrittenText,
+  NoteCard,
+  NoteInput,
+  RatingScale,
+} from "@/components/Diary";
 
-export default function Home() {
-  const { state, reload } = useDailySelection();
-  const { refresh: refreshHistory } = useHistory();
-  const { song, error } = state;
-  const loading = state.status === "loading";
+// Today's song, rated: the rating and note left on it, and whether a song waits
+// for tomorrow (said only once the API has told).
+function RatedSection({ ratedToday }: { ratedToday: RatedToday }) {
+  return (
+    <section className={styles.doneSection}>
+      <h3 className={styles.ratingTitle}>Your rating</h3>
+      <RatingScale value={ratedToday.rating} />
 
-  // Rating and progression states
+      <h3 className={styles.ratingTitle}>Your notes</h3>
+      <div className={styles.doneNote}>
+        <NoteCard>
+          <HandwrittenText empty={!ratedToday.note}>
+            {ratedToday.note ?? "No notes today."}
+          </HandwrittenText>
+        </NoteCard>
+      </div>
+
+      {ratedToday.hasNextSong === true && (
+        <p className={styles.unlockNote} role="status">
+          Next song unlocks tomorrow.
+        </p>
+      )}
+      {ratedToday.hasNextSong === false && (
+        <p className={styles.unlockNote} role="status">
+          {
+            "That was the last song. New songs will show up here when they're added."
+          }
+        </p>
+      )}
+    </section>
+  );
+}
+
+// The rating form for a song still waiting for its rating. It owns what is being
+// typed, so a new song (the caller keys it by song id) always starts empty.
+function RatingForm({
+  song,
+  onSaved,
+  onAlreadyRated,
+}: {
+  song: Song;
+  // The API accepted the rating.
+  onSaved: (rating: number, note: string | null) => void;
+  // The API said today's song was already rated (in another tab or on another
+  // device), so this page is out of date.
+  onAlreadyRated: () => void;
+}) {
   const [rating, setRating] = useState<number | null>(null);
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [saved, setSaved] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  useCoverTheme(song?.cover_color);
-
   const handleSubmitRating = async () => {
-    if (!song) return;
-
     if (rating === null || rating < 1 || rating > 5) {
       setValidationError("Please select a rating of 1 to 5 stars.");
       return;
@@ -38,17 +79,86 @@ export default function Home() {
 
     try {
       await submitRating({ songId: song.id, rating, note });
-      setSaved(true);
       setRating(null);
       setNote("");
-      // Today's song is gone, so load the next one, and update the header streak.
-      reload();
-      void refreshHistory();
+      onSaved(rating, note.trim() || null);
     } catch (err) {
-      setValidationError(err instanceof Error ? err.message : String(err));
+      if (isAlreadyRatedToday(err)) {
+        // Nothing to show or keep: the page is about to switch to the rating
+        // made elsewhere, so drop what was typed and say nothing.
+        setRating(null);
+        setNote("");
+        setValidationError(null);
+        onAlreadyRated();
+      } else {
+        setValidationError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setSubmitting(false);
     }
+  };
+
+  return (
+    <section className={styles.ratingSection}>
+      <h3 className={styles.ratingTitle}>Rate this Song</h3>
+      <RatingScale
+        value={rating}
+        onChange={(value) => {
+          setRating(value);
+          setValidationError(null);
+        }}
+        disabled={submitting}
+      />
+
+      <label className={styles.noteLabel} htmlFor="song-note">
+        Notes
+      </label>
+      <NoteCard>
+        <NoteInput
+          id="song-note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Add private notes about this song (optional)..."
+          rows={4}
+          disabled={submitting}
+          maxLength={1024}
+        />
+        <span className={styles.noteCount}>{note.length} / 1024</span>
+      </NoteCard>
+
+      {validationError && (
+        <p className={styles.validationError} role="alert">
+          {validationError}
+        </p>
+      )}
+
+      <button
+        type="button"
+        className={styles.submitButton}
+        onClick={handleSubmitRating}
+        disabled={submitting}
+      >
+        {submitting ? "Saving..." : "Save to diary →"}
+      </button>
+    </section>
+  );
+}
+
+export default function Home() {
+  const { state, refresh, markRated } = useDailySelection();
+  const { refresh: refreshHistory } = useHistory();
+  const { song, ratedToday, error } = state;
+  const loading = state.status === "loading";
+
+  useCoverTheme(song?.cover_color);
+
+  // One song unlocks per day, so the song stays on the page, now rated, until
+  // tomorrow. Show that at once, let the API confirm it (and say whether a
+  // song waits for tomorrow), and update the header streak.
+  const handleSaved = (rating: number, note: string | null) => {
+    markRated(rating, note);
+    refresh();
+    void refreshHistory();
   };
 
   const stampDate = new Date().toLocaleDateString("en-US", {
@@ -63,16 +173,10 @@ export default function Home() {
           <span className={styles.eyebrow}>Today&apos;s Selection</span>
         </p>
 
-        {loading && !saved && (
+        {loading && (
           <div className={styles.statusBox}>
             <span className={styles.spinner} aria-hidden="true"></span>
             {"Loading today's selection..."}
-          </div>
-        )}
-
-        {loading && saved && (
-          <div className={`${styles.statusBox} ${styles.success}`}>
-            <span>Success! Loading next selection...</span>
           </div>
         )}
 
@@ -101,53 +205,23 @@ export default function Home() {
           </div>
         )}
 
+        {/* One spread for the song, rated or not: saving a rating swaps only its
+            children, so the player keeps playing and the cover stays put. */}
         {song && (
           <SongSpread
             song={song}
             stamp={`${stampDate} · Day ${Number(song.id)}`}
           >
-            <section className={styles.ratingSection}>
-              <h3 className={styles.ratingTitle}>Rate this Song</h3>
-              <RatingScale
-                value={rating}
-                onChange={(value) => {
-                  setRating(value);
-                  setValidationError(null);
-                }}
-                disabled={submitting}
+            {ratedToday ? (
+              <RatedSection ratedToday={ratedToday} />
+            ) : (
+              <RatingForm
+                key={song.id}
+                song={song}
+                onSaved={handleSaved}
+                onAlreadyRated={refresh}
               />
-
-              <label className={styles.noteLabel} htmlFor="song-note">
-                Notes
-              </label>
-              <NoteCard>
-                <NoteInput
-                  id="song-note"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Add private notes about this song (optional)..."
-                  rows={4}
-                  disabled={submitting}
-                  maxLength={1024}
-                />
-                <span className={styles.noteCount}>{note.length} / 1024</span>
-              </NoteCard>
-
-              {validationError && (
-                <p className={styles.validationError} role="alert">
-                  {validationError}
-                </p>
-              )}
-
-              <button
-                type="button"
-                className={styles.submitButton}
-                onClick={handleSubmitRating}
-                disabled={submitting}
-              >
-                {submitting ? "Saving..." : "Save to diary →"}
-              </button>
-            </section>
+            )}
           </SongSpread>
         )}
       </main>

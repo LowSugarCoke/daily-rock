@@ -1,13 +1,20 @@
 // One place that turns a failed HTTP response into an Error, so every client
 // reports failures the same way.
 
+// The header the API uses to name the few refusals a client reacts to, next to
+// the plain-string message in the body.
+export const ERROR_CODE_HEADER = "x-error-code";
+
 export class ApiError extends Error {
   readonly status: number;
+  // The API's machine-readable error code, when it sent one.
+  readonly code: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -77,6 +84,7 @@ export async function apiFetch(
     : "";
   throw new ApiError(
     message || `HTTP error! status: ${response.status}`,
-    response.status
+    response.status,
+    response.headers?.get(ERROR_CODE_HEADER) ?? null
   );
 }

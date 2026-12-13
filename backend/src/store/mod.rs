@@ -1,3 +1,4 @@
+use crate::local_day::LocalDay;
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -7,12 +8,14 @@ pub mod in_memory;
 pub mod models;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod timestamp;
 
 pub use d1::*;
 pub use in_memory::*;
 pub use models::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::*;
+pub use timestamp::*;
 
 pub trait SongStore {
     /// The first song without a rating, or `None` when every song has been rated.
@@ -30,6 +33,16 @@ pub trait SongStore {
         &self,
         query: HistoryQuery,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>>;
+
+    /// The latest rating made during `day` (`[day.start, day.end)`), with its song; `None`
+    /// when nothing was rated then. The stores turn the day's bounds into `YYYY-MM-DD HH:MM:SS`
+    /// UTC text, the form of a rating's timestamp, and compare it as text. A rating keeps the
+    /// timestamp of its first save through re-rating, so this finds the song first heard that
+    /// day. Ties go to the higher song id.
+    fn get_latest_rating_between(
+        &self,
+        day: LocalDay,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>>;
 
     /// Every song in the catalog, in catalog order.
     fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>>;
@@ -59,6 +72,7 @@ pub trait SongStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_day::toronto_time;
 
     #[tokio::test]
     async fn test_in_memory_song_store_returns_first_song() {
@@ -161,6 +175,90 @@ mod tests {
         assert_eq!(history[0].timestamp, "2026-08-01 10:00:00");
     }
 
+    fn rating_at(id: &str, song_id: &str, timestamp: Option<&str>) -> Rating {
+        Rating {
+            id: id.to_string(),
+            daily_selection_id: song_id.to_string(),
+            rating: 4,
+            note: None,
+            timestamp: timestamp.map(str::to_string),
+        }
+    }
+
+    /// 12 December 2026 in Toronto: 05:00 UTC to 05:00 UTC the next day.
+    fn december_12() -> LocalDay {
+        LocalDay::containing(toronto_time(2026, 12, 12, 12, 0, 0))
+    }
+
+    async fn latest_in(store: &InMemorySongStore, day: LocalDay) -> Option<String> {
+        store
+            .get_latest_rating_between(day)
+            .await
+            .unwrap()
+            .map(|item| item.song_id)
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_includes_the_start_and_excludes_the_end() {
+        let store = InMemorySongStore::new();
+        store
+            .save_rating(rating_at("r1", "1", Some("2026-12-12 05:00:00")))
+            .await
+            .unwrap();
+        store
+            .save_rating(rating_at("r2", "2", Some("2026-12-13 05:00:00")))
+            .await
+            .unwrap();
+        let day = december_12();
+        let next_day = LocalDay::containing(day.end);
+
+        assert_eq!(latest_in(&store, day).await.as_deref(), Some("1"));
+        assert_eq!(latest_in(&store, next_day).await.as_deref(), Some("2"));
+        // Narrowing the day by one second at each end leaves both ratings outside it.
+        let inside = LocalDay {
+            start: day.start + 1,
+            end: day.end - 1,
+        };
+        assert_eq!(latest_in(&store, inside).await, None);
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_picks_the_newest_then_the_higher_song() {
+        let store = InMemorySongStore::new();
+        for (id, song, ts) in [
+            ("r1", "1", "2026-12-12 15:00:00"),
+            ("r2", "2", "2026-12-12 16:00:00"),
+            ("r3", "3", "2026-12-12 16:00:00"),
+        ] {
+            store
+                .save_rating(rating_at(id, song, Some(ts)))
+                .await
+                .unwrap();
+        }
+
+        // Songs 2 and 3 share the newest time: the higher song number wins.
+        assert_eq!(latest_in(&store, december_12()).await.as_deref(), Some("3"));
+        let item = store
+            .get_latest_rating_between(december_12())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.rating_id, "r3");
+        assert_eq!(item.timestamp, "2026-12-12 16:00:00");
+        assert_eq!(item.title, "Bohemian Rhapsody");
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_ignores_unstamped_and_orphan_ratings() {
+        let store = InMemorySongStore::new();
+        store.save_rating(rating_at("r1", "1", None)).await.unwrap();
+        store
+            .save_rating(rating_at("r2", "no-such-song", Some("2026-12-12 15:00:00")))
+            .await
+            .unwrap();
+
+        assert_eq!(latest_in(&store, december_12()).await, None);
+    }
     #[tokio::test]
     async fn test_in_memory_song_store_without_songs_has_no_daily_selection() {
         let store = InMemorySongStore {

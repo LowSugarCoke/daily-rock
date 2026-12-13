@@ -1,6 +1,6 @@
 # daily-rock
 
-A personal platform for systematically listening to rock music, one song a day, through VH1's "100 Greatest Rock & Roll Songs" (2000) in chronological order, from 1954 to 1991 (see [ADR 0008](docs/adr/0008-vh1-100-greatest-catalog.md) and [the list](docs/catalog/vh1-100.md)). Tracks ratings, notes, and listening history for each song; supports a read-only share link for friends.
+A personal platform for systematically listening to rock music, one song a day, through VH1's "100 Greatest Rock & Roll Songs" (2000) in chronological order, from 1954 to 1991 (see [ADR 0008](docs/adr/0008-vh1-100-greatest-catalog.md) and [the list](docs/catalog/vh1-100.md)). One new song unlocks per calendar day (America/Toronto midnight, DST-aware; a missed day is skipped, not banked; see [ADR 0009](docs/adr/0009-one-song-per-calendar-day.md)). Tracks ratings, notes, and listening history for each song; supports a read-only share link for friends.
 
 Stack: Rust (Axum) on Cloudflare Workers + D1 for the backend, and a Next.js (PWA) static export for the frontend. In production one Cloudflare Worker serves both (see [Deploy](#deploy)).
 
