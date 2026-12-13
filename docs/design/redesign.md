@@ -7,7 +7,7 @@ The design gets its character from real content, not from style choices. Two ear
 - The credits are real: album and year from the iTunes catalog, matched by hand to each song's original album (migration 0004).
 - Type: the system font stack only, in normal case with normal tracking. No uppercase eyebrow labels, pill tags or icon set.
 - Desktop: two columns (cover and player | title, credits, rating, notes). Phone: cover thumbnail beside the title, then a full-width player.
-- Rating: words (Skip / Meh / Good / Great / Classic). History shows the word, not stars.
+- Rating: plain numbers 1 2 3 4 5, no words and no stars (chosen 2026-12-13: the old words Skip / Meh / Good / Great / Classic were confusing). The chosen number is circled in pen. History cards show N / 5. The read-only scale is labelled Your rating: N out of 5.
 
 ## Listening diary (chosen 2026-09-30)
 The first cover-led version looked too tidy, so you picked the "listening diary" direction from three mockups (`.lavish/less-tidy-directions.html`). It breaks the grid on purpose:

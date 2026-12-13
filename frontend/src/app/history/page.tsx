@@ -15,7 +15,6 @@ import {
   genresByCount,
 } from "@/lib/history-filter";
 import { useHistory, useRefreshOnMount } from "@/lib/history-context";
-import { ratingWord } from "@/lib/rating";
 import { PenCircle } from "@/components/Diary";
 
 const ALL = "";
@@ -242,7 +241,7 @@ export default function HistoryPage() {
                           className={styles.rating}
                           data-rating={item.rating}
                         >
-                          {ratingWord(item.rating)}
+                          {`${item.rating} / 5`}
                           <PenCircle />
                         </span>
                         {item.note && (

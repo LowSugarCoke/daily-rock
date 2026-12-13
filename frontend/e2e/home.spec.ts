@@ -74,7 +74,7 @@ test.describe("Daily Rock Home Page", () => {
     await expect(songCard.locator("h2")).toHaveText(today.title);
     await expect(page.getByText("Next song unlocks tomorrow.")).toBeVisible();
     await expect(
-      page.getByRole("img", { name: "Your rating: Great" })
+      page.getByRole("img", { name: "Your rating: 4 out of 5" })
     ).toBeVisible();
     await expect(page.getByText("home.spec")).toBeVisible();
     await expect(page.locator("text=Rate this Song")).toHaveCount(0);
