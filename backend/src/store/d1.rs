@@ -421,4 +421,67 @@ mod tests {
         assert_eq!(item.note.as_deref(), Some("Nice"));
         assert_eq!(item.timestamp, "2026-12-12 00:00:00");
     }
+
+    #[test]
+    fn flat_d1_song_row_deserializes_and_converts() {
+        let row = serde_json::json!({
+            "id": "7",
+            "title": "Title",
+            "artist": "Artist",
+            "era": "1970s",
+            "genre_tags": r#"["Glam Rock","Pop"]"#,
+            "youtube_id": "yt",
+            "album": "Album",
+            "year": 1975,
+            "cover_url": "https://example.com/c.jpg",
+            "cover_color": "#000000"
+        });
+        let song = Song::from(serde_json::from_value::<D1Song>(row).unwrap());
+        assert_eq!(song.id, "7");
+        assert_eq!(song.title, "Title");
+        assert_eq!(
+            song.genre_tags,
+            vec!["Glam Rock".to_string(), "Pop".to_string()]
+        );
+        assert_eq!(song.year, 1975u16);
+        assert_eq!(song.album, "Album");
+    }
+
+    #[test]
+    fn flat_d1_history_rows_deserialize_and_convert() {
+        let row = |note: serde_json::Value| {
+            serde_json::json!({
+                "rating_id": "r1",
+                "song_id": "7",
+                "title": "Title",
+                "artist": "Artist",
+                "era": "1970s",
+                "genre_tags": r#"["Glam Rock"]"#,
+                "youtube_id": "yt",
+                "album": "Album",
+                "year": 1975,
+                "cover_url": "https://example.com/c.jpg",
+                "cover_color": "#000000",
+                "rating": 4,
+                "note": note,
+                "timestamp": "2026-12-12 00:00:00"
+            })
+        };
+
+        let without_note = HistoryItem::from(
+            serde_json::from_value::<D1HistoryItem>(row(serde_json::Value::Null)).unwrap(),
+        );
+        assert_eq!(without_note.rating_id, "r1");
+        assert_eq!(without_note.song_id, "7");
+        assert_eq!(without_note.genre_tags, vec!["Glam Rock".to_string()]);
+        assert_eq!(without_note.year, 1975u16);
+        assert_eq!(without_note.rating, 4u8);
+        assert_eq!(without_note.note, None);
+        assert_eq!(without_note.timestamp, "2026-12-12 00:00:00");
+
+        let with_note = HistoryItem::from(
+            serde_json::from_value::<D1HistoryItem>(row(serde_json::json!("Nice"))).unwrap(),
+        );
+        assert_eq!(with_note.note.as_deref(), Some("Nice"));
+    }
 }

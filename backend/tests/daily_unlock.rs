@@ -454,7 +454,7 @@ fn app_with_ratings(
     for n in 0..extra_songs {
         let mut song = store.songs[2].clone();
         song.id = (4 + n).to_string();
-        song.title = format!("Extra song {}", 4 + n);
+        song.details.title = format!("Extra song {}", 4 + n);
         store.songs.push(song);
     }
     for (song_id, (year, month, day, hour, minute)) in ratings {

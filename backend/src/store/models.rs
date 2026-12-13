@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 
 /// Everything about a song except its id. `Song` and `HistoryItem` both carry these
 /// fields (flattened, so the JSON stays flat), which makes this the one place to add a
@@ -54,12 +54,6 @@ macro_rules! deref_to_song_details {
             type Target = SongDetails;
             fn deref(&self) -> &SongDetails {
                 &self.details
-            }
-        }
-
-        impl DerefMut for $type {
-            fn deref_mut(&mut self) -> &mut SongDetails {
-                &mut self.details
             }
         }
     )*};
