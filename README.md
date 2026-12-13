@@ -151,6 +151,10 @@ This is what CI runs the E2E tests against: the export and the API on one origin
 
 Production builds register a small hand-written service worker (`frontend/public/sw.js`) that caches the app shell and static assets, and keeps each History entry page (`/history/entry?id=<ratingId>`) after it has been opened. It never touches `/api/*` and is not registered under `npm run dev`. In production the Worker serves `sw.js` with `Cache-Control: no-cache, no-store, must-revalidate` through `frontend/public/_headers`; `next dev` sets the same header in `next.config.ts`.
 
+## iOS Home Screen top edge
+
+iOS 26+ blurs the top of an installed Home Screen web app unless WebKit finds an opaque, full-width fixed/sticky element there ([#64](https://github.com/LowSugarCoke/daily-rock/issues/64), [rexdotsh/ios-pwa-top-blur](https://github.com/rexdotsh/ios-pwa-top-blur)). Keep the app header (AppShell) a full-width, opaque (ackground-color: var(--bg)), `position: sticky` bar with no ackdrop-filter on it or its ancestors, and never make ody a scroll container (use overflow-x: clip, not hidden/uto). src/ios-top-edge.test.ts and 2e/ios-top-edge.spec.ts guard this.
+
 ## Running Tests
 
 We follow Test-Driven Development (TDD) across the entire stack.
