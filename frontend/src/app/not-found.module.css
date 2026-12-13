@@ -1,0 +1,44 @@
+.page {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  padding: 8px 32px 64px;
+}
+
+.main {
+  width: 100%;
+  max-width: 1056px;
+}
+
+.eyebrow {
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+
+.note {
+  max-width: 520px;
+  margin-bottom: 20px;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.back:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 680px) {
+  .page {
+    padding: 4px 16px 48px;
+  }
+}

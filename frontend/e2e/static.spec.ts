@@ -18,8 +18,30 @@ test.describe("Static export on the Worker", () => {
     await expect(
       page.getByRole("heading", { name: "Daily Rock", level: 1 })
     ).toBeVisible();
-    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByText("This page isn't in the diary.")).toBeVisible();
   });
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`the 404 page keeps the paper background in ${scheme} mode`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/nope");
+
+      // #f7f3ec, the app's paper colour, not the browser's white or black.
+      // --bg is a color-mix(), which computes to oklab(), so read the pixel.
+      const rgb = await page.evaluate(() => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      });
+      expect(rgb).toEqual([247, 243, 236]);
+      await expect(
+        page.getByRole("link", { name: /Back to Today/ })
+      ).toBeVisible();
+    });
+  }
 
   test("an unknown /api path still reaches the API, not the 404 page", async ({
     request,

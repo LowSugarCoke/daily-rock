@@ -22,10 +22,12 @@ migrations_dir = "migrations"
 # docs/adr/0007-single-worker-static-export.md): the deploy and the CI E2E run
 # add the static export as Workers Static Assets. The top level has no [assets]
 # block so that plain `wrangler dev` works without frontend/out (backend-only
-# development and Backend CI). Wrangler does not inherit bindings or assets
-# into an environment, so the D1 binding is repeated here (keep it identical to
-# the one above); `name` keeps this the same Worker as the top level, so the
-# same secrets, database and workers.dev address apply.
+# development and Backend CI); `assets` is inheritable, so it is deliberately
+# set only under env.web. Bindings are not inherited into an environment, so the
+# D1 binding is repeated here (keep it identical to the one above;
+# frontend/src/deploy-config.test.ts checks that); `name` keeps this the same
+# Worker as the top level, so the same secrets, database and workers.dev address
+# apply.
 [env.web]
 name = "daily-rock"
 

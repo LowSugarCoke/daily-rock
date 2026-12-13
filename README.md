@@ -73,6 +73,14 @@ The frontend is attached through the `web` environment of `backend/wrangler.toml
 
 ### One-time setup
 
+0. **Prerequisites**: Node.js 24 (the version in `frontend/.nvmrc`, which CI uses), the Rust toolchain (CI uses 1.96.0) with the WebAssembly target, and the frontend dependencies (this also installs Wrangler):
+
+   ```bash
+   rustup target add wasm32-unknown-unknown
+   cd frontend
+   npm ci
+   ```
+
 1. **Sign in to Cloudflare**: `npx wrangler login` (from `frontend/`).
 2. **Create the remote database tables** (the D1 database `daily_rock_db` is already in `backend/wrangler.toml`):
 
@@ -90,8 +98,10 @@ The frontend is attached through the `web` environment of `backend/wrangler.toml
    ```
 
    Wrangler prints the address, `https://daily-rock.<your-subdomain>.workers.dev`. Preview URLs are off (`preview_urls = false` in `wrangler.toml`), and `workers.dev` stays on.
-4. **Put Cloudflare Access in front of it**: in the Zero Trust dashboard, open Workers & Pages > `daily-rock` > Settings > Domains & Routes and turn on Cloudflare Access for the `workers.dev` address (**"Protect this Worker behind Access"**, access to **All traffic**), then add a policy that allows only your email. The Worker-level setting covers `workers.dev` and any preview URL, so there is no second hostname left open. Copy the application's **Audience (AUD) tag** and your **team domain** (`<team>.cloudflareaccess.com`). If you ever turn Preview URLs on, they must be behind Access too (the "All traffic" option does that).
-5. **Give the Worker those two values as secrets** (see [Cloudflare Access](#cloudflare-access); until they are set every API request answers `500`, so the data is never exposed):
+4. **Put Cloudflare Access in front of it**: in the Cloudflare dashboard, open Workers & Pages > `daily-rock` > the **Access** tab ([Cloudflare's guide](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)), select **Protect this Worker behind Access**, choose **All traffic**, and under **Authentication policy** pick a policy that allows only you (**Cloudflare account**, which admits the members of your Cloudflare account, or an Access policy that allows your own email address). Then select **Apply Access**. The Worker-level setting covers `workers.dev` and any preview URL, so there is no second hostname left open. If you ever turn Preview URLs on, they must be behind Access too (the "All traffic" option does that).
+
+   Then copy the application's **Audience (AUD) tag** from Zero Trust > Access > Applications (the application Cloudflare created for `daily-rock`), and note your **team domain**, `<team>.cloudflareaccess.com`.
+5. **Give the Worker those two values as secrets**: `ACCESS_AUD` is the AUD tag and `ACCESS_TEAM_DOMAIN` is `<team>.cloudflareaccess.com` (see [Cloudflare Access](#cloudflare-access); until they are set every API request answers `500`, so the data is never exposed). Use `--env web`, as everywhere else:
 
    ```bash
    cd frontend
@@ -116,7 +126,10 @@ Next 16.3 on Windows writes the static export's per-segment prefetch files (`out
 - **Build and deploy on Linux/WSL/macOS**: `cd frontend && npm run deploy`, or
 - **Deploy the CI build**: Frontend CI uploads the export as the `frontend-out` artifact (kept 7 days). Download the one for the commit you want and deploy it without rebuilding:
 
+  From the repository root:
+
   ```bash
+  rm -rf frontend/out   # PowerShell: Remove-Item -Recurse -Force frontend/out
   gh run download <run-id> -n frontend-out -D frontend/out --repo LowSugarCoke/daily-rock
   cd frontend
   npx wrangler deploy --cwd ../backend --env web
@@ -133,9 +146,10 @@ npx wrangler dev --cwd ../backend --env web --port 3001
 ```
 
 This is what CI runs the E2E tests against: the export and the API on one origin (with `ACCESS_DISABLED=true` in `backend/.dev.vars`). An unknown page such as `/nope` shows the app's 404 page, while `/api/*` always reaches the Rust Worker.
+
 ## Service Worker
 
-Production builds register a small hand-written service worker (`frontend/public/sw.js`) that caches the app shell and static assets, and keeps each History entry page (`/history/entry?id=<ratingId>`) after it has been opened. It never touches `/api/*` and is not registered under `npm run dev`. In production the Worker serves `sw.js` with `Cache-Control: no-cache` through `frontend/public/_headers`; `next dev` sets the same header in `next.config.ts`.
+Production builds register a small hand-written service worker (`frontend/public/sw.js`) that caches the app shell and static assets, and keeps each History entry page (`/history/entry?id=<ratingId>`) after it has been opened. It never touches `/api/*` and is not registered under `npm run dev`. In production the Worker serves `sw.js` with `Cache-Control: no-cache, no-store, must-revalidate` through `frontend/public/_headers`; `next dev` sets the same header in `next.config.ts`.
 
 ## Running Tests
 
