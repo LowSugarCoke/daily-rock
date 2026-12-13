@@ -3,6 +3,9 @@
   flex: 1;
   justify-content: center;
   padding: 8px 32px 64px;
+  padding-left: max(32px, var(--safe-left));
+  padding-right: max(32px, var(--safe-right));
+  padding-bottom: calc(64px + var(--safe-bottom));
 }
 
 .main {
@@ -218,5 +221,8 @@
 @media (max-width: 680px) {
   .page {
     padding: 4px 16px 48px;
+    padding-left: max(16px, var(--safe-left));
+    padding-right: max(16px, var(--safe-right));
+    padding-bottom: calc(48px + var(--safe-bottom));
   }
 }

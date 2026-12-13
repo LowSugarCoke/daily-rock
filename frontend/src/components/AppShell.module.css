@@ -12,8 +12,13 @@
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  height: 64px;
+  /* The header grows by the top inset so its 64px content row (and the 44px tabs)
+     sit below the Dynamic Island / status bar. */
+  height: calc(64px + var(--safe-top));
   padding: 0 32px;
+  padding-top: var(--safe-top);
+  padding-left: max(32px, var(--safe-left));
+  padding-right: max(32px, var(--safe-right));
 }
 
 .brandWord {
@@ -64,8 +69,11 @@
 @media (max-width: 640px) {
   .bar {
     gap: 12px;
-    height: 56px;
+    height: calc(56px + var(--safe-top));
     padding: 0 16px;
+    padding-top: var(--safe-top);
+    padding-left: max(16px, var(--safe-left));
+    padding-right: max(16px, var(--safe-right));
   }
 
   .brandWord {
