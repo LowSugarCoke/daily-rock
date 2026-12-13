@@ -2,7 +2,8 @@
 //!
 //! The migrations are plain SQL that no compiler checks, so a typo in an id, year, cover
 //! URL or colour would only show up as a broken page. These tests read the migration
-//! files at compile time and check the seed data row by row. Migration 0005 replaces the\n//! catalog with VH1's 100 greatest songs; its tests are at the end of the file.
+//! files at compile time and check the seed data row by row. Migration 0005 replaces the
+//! catalog with VH1's 100 greatest songs; its tests are at the end of the file.
 
 use std::collections::{BTreeMap, BTreeSet};
 

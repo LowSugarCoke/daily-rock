@@ -25,6 +25,7 @@ The catalog was an 87-song list written by hand (migrations 0001 and 0003): clas
 ## Consequences
 
 - Day 1 is "Rock Around the Clock" and day 100 is "Smells Like Teen Spirit". After day 100 Today shows "All caught up" (the catalog can still grow: add new songs with ids above the parked ones, or renumber in a new migration).
+- **Parked songs stay in the catalog after id 100.** A rated song that is not on the list is kept at id `1000 + its old id`, so `/api/catalog` and `/api/progress` still count it (in its era's total) even though it is never picked as the day's song. In practice there are none: production had 0 ratings when migration 0005 was written, and the two ratings in the local database are both on the list. The behaviour only matters for a database that already holds ratings of off-list songs.
 - The old catalog's songs that were not on the list (for example Black Sabbath, Radiohead, the Ramones and every 2000s song) are gone from the catalog.
 - Genre tags now include soul and R&B vocabulary (`Soul`, `R&B`, `Funk`, `Folk`, `Country`, `Pop`, `Disco`, `Reggae`, `Baroque Pop`, `Surf Rock`, `Latin Rock`, `Reggae Rock`) next to the rock tags.
 - Several entries use a compilation or a later album for their cover because the original single was never on an album the Apple Music catalog lists (for example the Beatles' "Hey Jude" and "She Loves You" on _Past Masters_). Year always follows the recording, not the cover's album.

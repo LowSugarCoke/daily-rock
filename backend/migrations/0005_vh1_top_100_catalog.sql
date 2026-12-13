@@ -6,8 +6,8 @@
 -- Every youtube_id was checked against YouTube oEmbed (exists and allows embedding). album and
 -- cover_url come from the Apple Music / iTunes catalog, matched by hand to each song's original
 -- album, and year is the first release of the recording. cover_color is the dominant colour of
--- the 600x600 cover, precomputed so the page can tint itself. Rows for the 27 songs that were
--- already in the catalog reuse their existing ids, covers and colours.
+-- the 600x600 cover, precomputed so the page can tint itself. The 27 songs that were
+-- already in the catalog keep their covers and colours but get new ids, through song_remap.
 --
 -- Existing ratings stay attached to the same song. ratings.daily_selection_id has no foreign
 -- key (nothing to defer), but it is UNIQUE, so the ratings are moved in two steps through an
@@ -123,7 +123,7 @@ INSERT INTO songs (id, title, artist, era, genre_tags, youtube_id, album, year, 
 ('57', 'Whole Lotta Love', 'Led Zeppelin', '1960s', '["Hard Rock", "Classic Rock"]', 'HibBnC6SVk8', 'Led Zeppelin II', 1969, 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/1a/3d/bb/1a3dbb86-c1f8-737e-571f-d6b647a230be/dj.rhubuvkd.jpg/600x600bb.jpg', '#b28470'),
 ('58', 'Suite: Judy Blue Eyes', 'Crosby, Stills and Nash', '1960s', '["Folk Rock"]', 'ZGT0P0XJRFM', 'Crosby, Stills & Nash', 1969, 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/a0/ad/8a/a0ad8a5f-6805-b41a-c076-ee1f779d2a42/603497928323.jpg/600x600bb.jpg', '#c8c4c8'),
 ('59', 'Space Oddity', 'David Bowie', '1960s', '["Art Rock", "Folk Rock"]', 'iYYRH4apXDo', 'Space Oddity', 1969, 'https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/40/52/b1/4052b1a6-63cd-4527-531e-236f590cf981/190295410728.jpg/600x600bb.jpg', '#103a5d'),
-('60', 'Layla', 'Derek and the Dominos', '1970s', '["Blues Rock", "Hard Rock"]', 'TngViNw2pOo', 'Layla and Other Assorted Love Songs (40th Anniversary) (2010 Remaster) [Deluxe]', 1970, 'https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/8d/ba/5f/8dba5fb1-0e4c-a2de-a07a-3162dcf04fcd/11UMGIM04579.rgb.jpg/600x600bb.jpg', '#cac4bb'),
+('60', 'Layla', 'Derek and the Dominos', '1970s', '["Blues Rock", "Hard Rock"]', 'TngViNw2pOo', 'Layla and Other Assorted Love Songs', 1970, 'https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/8d/ba/5f/8dba5fb1-0e4c-a2de-a07a-3162dcf04fcd/11UMGIM04579.rgb.jpg/600x600bb.jpg', '#cac4bb'),
 ('61', 'Bridge Over Troubled Water', 'Simon & Garfunkel', '1970s', '["Folk Rock", "Soft Rock"]', '4G-YQA_bsOU', 'Bridge Over Troubled Water', 1970, 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/a3/84/0a/a3840a6d-44e8-0afe-fc3e-316c517dddfe/5099749521421.jpg/600x600bb.jpg', '#899896'),
 ('62', 'Let It Be', 'The Beatles', '1970s', '["Pop Rock", "Classic Rock"]', 'QDYfEBY9NM4', 'Let It Be', 1970, 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ae/98/4c/ae984c7a-cd06-a7cd-e8bf-32cb15ba698d/00602567705475.rgb.jpg/600x600bb.jpg', '#000101'),
 ('63', 'Your Song', 'Elton John', '1970s', '["Soft Rock", "Pop Rock"]', 'KgNT7VLLYcw', 'Elton John', 1970, 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/a9/52/e6/a952e6c5-a5e1-a56d-a6f4-b01ca42a4368/06UMGIM50695.rgb.jpg/600x600bb.jpg', '#040506'),
@@ -171,5 +171,9 @@ UPDATE ratings SET daily_selection_id = 'old:' || daily_selection_id;
 UPDATE ratings
 SET daily_selection_id = (SELECT new_id FROM song_remap WHERE 'old:' || old_id = daily_selection_id)
 WHERE daily_selection_id IN (SELECT 'old:' || old_id FROM song_remap);
+
+-- A rating whose song is not in songs (an orphan, which nothing prevents) was not remapped:
+-- give it back its original id.
+UPDATE ratings SET daily_selection_id = substr(daily_selection_id, 5) WHERE daily_selection_id LIKE 'old:%';
 
 DROP TABLE song_remap;
