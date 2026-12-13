@@ -3,6 +3,7 @@
 
 use super::models::{HistoryItem, HistoryQuery, Rating, Song};
 use super::{InMemorySongStore, SongStore};
+use crate::local_day::LocalDay;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -105,12 +106,11 @@ impl SongStore for FailingStore {
 
     fn get_latest_rating_between(
         &self,
-        from: String,
-        to: String,
+        day: LocalDay,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
         match self.failure(StoreOp::GetLatestRatingBetween) {
             Some(message) => Box::pin(async move { Err(worker::Error::RustError(message)) }),
-            None => self.inner.get_latest_rating_between(from, to),
+            None => self.inner.get_latest_rating_between(day),
         }
     }
 

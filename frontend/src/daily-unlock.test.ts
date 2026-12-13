@@ -3,8 +3,10 @@
  * Runs the one-song-a-day SQL on an in-memory SQLite database (Node's built-in
  * `node:sqlite`, D1 is SQLite) after the real migrations 0001 to 0005.
  *
- * The statements are read out of `backend/src/store/d1.rs`, so this test runs the SQL the
- * Worker runs, not a copy of it. The Toronto day boundary itself is computed in Rust (see
+ * The statements are the `.sql` files in `backend/src/store/sql/`, which `d1.rs` loads
+ * with `include_str!`, so this test runs the SQL the Worker runs, not a copy of it.
+ *
+ * The Toronto day boundary itself is computed in Rust (see
  * `backend/src/local_day.rs`); the SQL only has to compare `YYYY-MM-DD HH:MM:SS` UTC text
  * with a `[from, to)` window and pick the right rating inside it.
  */
@@ -22,43 +24,14 @@ const MIGRATIONS = [
   "0005_vh1_top_100_catalog.sql",
 ];
 
-const D1_RS = readFileSync(resolve(BACKEND, "src/store/d1.rs"), "utf8").replace(
-  /\r\n/g,
-  "\n"
+const LATEST_RATING_BETWEEN = readFileSync(
+  resolve(BACKEND, "src/store/sql/latest_rating_between.sql"),
+  "utf8"
 );
-
-/** Turns the pieces of a Rust string literal into text: `\"` and a `\`-newline continuation. */
-function unescapeRust(literal: string): string {
-  return literal
-    .replace(/\\\n\s*/g, "")
-    .replace(/\\"/g, '"')
-    .replace(/\\\\/g, "\\");
-}
-
-/**
- * The SQL of `const <name>: &str = ...;` in d1.rs, whether it is one string literal or a
- * `concat!` of literals and `song_detail_columns!()`.
- */
-function rustSql(name: string): string {
-  const start = D1_RS.indexOf(`const ${name}: &str =`);
-  expect(start, `${name} is in d1.rs`).toBeGreaterThanOrEqual(0);
-  const end = D1_RS.indexOf(";\n", start);
-  const body = D1_RS.slice(start, end);
-  const macro =
-    /macro_rules! song_detail_columns \{\s*\(\) => \{\s*"([^"]*)"/.exec(D1_RS);
-  expect(macro, "song_detail_columns! is in d1.rs").not.toBeNull();
-
-  let sql = "";
-  for (const token of body.matchAll(
-    /song_detail_columns!\(\)|"((?:[^"\\]|\\[\s\S])*)"/g
-  )) {
-    sql += token[1] === undefined ? macro![1] : unescapeRust(token[1]);
-  }
-  return sql;
-}
-
-const LATEST_RATING_BETWEEN = rustSql("LATEST_RATING_BETWEEN_SQL");
-const SAVE_RATING = rustSql("SAVE_RATING_SQL");
+const SAVE_RATING = readFileSync(
+  resolve(BACKEND, "src/store/sql/save_rating.sql"),
+  "utf8"
+);
 
 interface HistoryRow {
   rating_id: string;
@@ -77,7 +50,7 @@ function migrate(files: string[]): DatabaseSync {
   return db;
 }
 
-/** `save_rating` in d1.rs: the rating's id, song, stars, note and timestamp (null = now). */
+/** `save_rating` in d1.rs (save_rating.sql): the rating's id, song, stars, note and timestamp (null = now). */
 function save(
   db: DatabaseSync,
   id: string,
@@ -89,7 +62,7 @@ function save(
   db.prepare(SAVE_RATING).run(id, songId, rating, note, timestamp);
 }
 
-/** `get_latest_rating_between` in d1.rs. */
+/** `get_latest_rating_between` in d1.rs (latest_rating_between.sql). */
 function latest(db: DatabaseSync, from: string, to: string) {
   return db.prepare(LATEST_RATING_BETWEEN).get(from, to) as unknown as
     HistoryRow | undefined;
@@ -99,7 +72,7 @@ function latest(db: DatabaseSync, from: string, to: string) {
 const DEC_12 = ["2026-12-12 05:00:00", "2026-12-13 05:00:00"] as const;
 
 describe("one song a day SQL on SQLite", () => {
-  it("reads the statements out of d1.rs", () => {
+  it("reads the statements the Worker runs from the sql files", () => {
     expect(LATEST_RATING_BETWEEN).toContain(
       "WHERE r.timestamp >= ?1 AND r.timestamp < ?2"
     );

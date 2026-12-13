@@ -1,5 +1,7 @@
 use super::models::{HistoryItem, HistoryQuery, Rating, Song};
+use super::timestamp::format_timestamp;
 use super::SongStore;
+use crate::local_day::LocalDay;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::future::Future;
@@ -51,26 +53,15 @@ const SONG_COLUMNS: &str = concat!("s.id, ", song_detail_columns!());
 
 /// The newest rating made in `[?1, ?2)` (UTC text, like `CURRENT_TIMESTAMP`), with its
 /// song. The inner join skips a rating whose song is gone. Equal timestamps go to the
-/// higher song number. Run by `frontend/src/daily-unlock.test.ts` on SQLite too.
-const LATEST_RATING_BETWEEN_SQL: &str = concat!(
-    "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, ",
-    song_detail_columns!(),
-    ", r.rating, r.note, r.timestamp \
-     FROM ratings r \
-     JOIN songs s ON r.daily_selection_id = s.id \
-     WHERE r.timestamp >= ?1 AND r.timestamp < ?2 \
-     ORDER BY r.timestamp DESC, CAST(s.id AS INTEGER) DESC \
-     LIMIT 1"
-);
+/// higher song number. It lives in a `.sql` file so `frontend/src/daily-unlock.test.ts`
+/// runs the very same text on SQLite; the song columns match `song_detail_columns!`
+/// (checked by a test below).
+const LATEST_RATING_BETWEEN_SQL: &str = include_str!("sql/latest_rating_between.sql");
 
 /// Saves a rating, stamped with `?5` (or the database clock when that is NULL). Saving
 /// again for the same song changes the rating and note only, so a song keeps the time it
-/// was first rated: that time is the day it counts as heard.
-const SAVE_RATING_SQL: &str =
-    "INSERT INTO ratings (id, daily_selection_id, rating, note, timestamp) \
-     VALUES (?1, ?2, ?3, ?4, COALESCE(?5, CURRENT_TIMESTAMP)) \
-     ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4";
-
+/// was first rated: that time is the day it counts as heard. Also run by the SQLite test.
+const SAVE_RATING_SQL: &str = include_str!("sql/save_rating.sql");
 #[derive(Debug, Deserialize)]
 struct D1RatedId {
     daily_selection_id: String,
@@ -232,12 +223,14 @@ impl SongStore for D1SongStore {
 
     fn get_latest_rating_between(
         &self,
-        from: String,
-        to: String,
+        day: LocalDay,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
             let statement = self.db.prepare(LATEST_RATING_BETWEEN_SQL);
-            let statement = statement.bind(&[from.into(), to.into()])?;
+            let statement = statement.bind(&[
+                format_timestamp(day.start).into(),
+                format_timestamp(day.end).into(),
+            ])?;
             Ok(statement
                 .first::<D1HistoryItem>(None)
                 .await?
@@ -322,6 +315,17 @@ mod tests {
             cover_url: "https://example.com/c.jpg".to_string(),
             cover_color: "#000000".to_string(),
         }
+    }
+
+    #[test]
+    fn latest_rating_between_sql_selects_the_shared_song_columns() {
+        // The macro can not take a file, so the .sql file spells the columns out. Whitespace
+        // aside, they must be the ones every other song query uses.
+        let sql = LATEST_RATING_BETWEEN_SQL
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(sql.contains(song_detail_columns!()), "{sql}");
     }
 
     #[test]

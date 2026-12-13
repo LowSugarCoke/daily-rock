@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import styles from "./page.module.css";
-import { submitRating } from "@/lib/daily-client";
+import { isAlreadyRatedToday, submitRating } from "@/lib/daily-client";
 import { useDailySelection } from "@/lib/use-daily-selection";
 import { useHistory } from "@/lib/history-context";
 import { useCoverTheme } from "@/lib/use-cover-theme";
@@ -45,13 +45,16 @@ export default function Home() {
       setRating(null);
       setNote("");
       // One song unlocks per day, so the song stays on the page, now rated, until
-      // tomorrow. Show that at once, let the API confirm it, and update the
-      // header streak.
+      // tomorrow. Show that at once, let the API confirm it (and say whether a
+      // song waits for tomorrow), and update the header streak.
       markRated(rating, note.trim() || null);
       refresh();
       void refreshHistory();
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : String(err));
+      // Today's song was already rated (in another tab or on another device):
+      // this page is out of date, so load what the API says is rated now.
+      if (isAlreadyRatedToday(err)) refresh();
     } finally {
       setSubmitting(false);
     }
@@ -119,11 +122,13 @@ export default function Home() {
                 </NoteCard>
               </div>
 
-              {ratedToday.hasNextSong ? (
+              {/* Said only once the API has told whether a song is waiting. */}
+              {ratedToday.hasNextSong === true && (
                 <p className={styles.unlockNote} role="status">
                   Next song unlocks tomorrow.
                 </p>
-              ) : (
+              )}
+              {ratedToday.hasNextSong === false && (
                 <p className={styles.unlockNote} role="status">
                   {
                     "That was the last song. New songs will show up here when they're added."

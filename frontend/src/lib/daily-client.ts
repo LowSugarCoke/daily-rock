@@ -1,6 +1,19 @@
 import type { DailySelection } from "./types";
 import { ApiError, apiFetch } from "./api";
 
+// The API's code for a new rating refused because a song was already rated today.
+export const ALREADY_RATED_TODAY_CODE = "already-rated-today";
+
+// True when POST /api/ratings refused because today's song is already rated:
+// the page is out of date (another tab, or another device, rated it).
+export function isAlreadyRatedToday(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 400 &&
+    err.code === ALREADY_RATED_TODAY_CODE
+  );
+}
+
 // GET /api/daily_selection: today's song. Before it is rated, `rated_today` is
 // false and the page shows the rating form. After it is rated, the same song
 // keeps coming back, with its rating, until the next Toronto midnight. The API
@@ -19,6 +32,7 @@ export async function fetchDailySelection(): Promise<DailySelection | null> {
       rating: typeof body.rating === "number" ? body.rating : null,
       note: typeof body.note === "string" ? body.note : null,
       has_next_song: body.has_next_song !== false,
+      unlocks_at: typeof body.unlocks_at === "string" ? body.unlocks_at : null,
     };
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return null;

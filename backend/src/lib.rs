@@ -40,7 +40,7 @@ pub fn app_with_store(
     app_with_store_and_clock(store, access, Arc::new(clock::SystemClock))
 }
 
-/// Like pp_with_store, with the clock that decides which Toronto day it is.
+/// Like `app_with_store`, but with the clock that decides which Toronto day it is.
 pub fn app_with_store_and_clock(
     store: Arc<dyn store::SongStore + Send + Sync>,
     access: AccessMode,
@@ -231,7 +231,7 @@ mod tests {
         let response = server.post("/api/ratings").json(&rating_payload).await;
         response.assert_status(axum::http::StatusCode::CREATED);
 
-        // Same day: the rated song stays today's selection, now marked as rated.
+        // Same day: the rated song stays the Daily Selection, now marked as rated.
         let response = server.get("/api/daily_selection").await;
         response.assert_status_ok();
         let current_song_after: daily::DailySelection = response.json();

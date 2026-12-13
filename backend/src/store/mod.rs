@@ -1,3 +1,4 @@
+use crate::local_day::LocalDay;
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -7,12 +8,14 @@ pub mod in_memory;
 pub mod models;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod timestamp;
 
 pub use d1::*;
 pub use in_memory::*;
 pub use models::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::*;
+pub use timestamp::*;
 
 pub trait SongStore {
     /// The first song without a rating, or `None` when every song has been rated.
@@ -31,15 +34,14 @@ pub trait SongStore {
         query: HistoryQuery,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>>;
 
-    /// The latest rating made in `[from, to)`, with its song; `None` when nothing was
-    /// rated then. `from` and `to` are `YYYY-MM-DD HH:MM:SS` UTC text, the form of a
-    /// rating's timestamp, so both stores compare them as text. A rating keeps the timestamp
-    /// of its first save through re-rating, so this finds the song first heard in the window.
-    /// Ties go to the higher song id.
+    /// The latest rating made during `day` (`[day.start, day.end)`), with its song; `None`
+    /// when nothing was rated then. The stores turn the day's bounds into `YYYY-MM-DD HH:MM:SS`
+    /// UTC text, the form of a rating's timestamp, and compare it as text. A rating keeps the
+    /// timestamp of its first save through re-rating, so this finds the song first heard that
+    /// day. Ties go to the higher song id.
     fn get_latest_rating_between(
         &self,
-        from: String,
-        to: String,
+        day: LocalDay,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>>;
 
     /// Every song in the catalog, in catalog order.
@@ -70,6 +72,7 @@ pub trait SongStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::local_day::toronto_time;
 
     #[tokio::test]
     async fn test_in_memory_song_store_returns_first_song() {
@@ -182,9 +185,14 @@ mod tests {
         }
     }
 
-    async fn latest_between(store: &InMemorySongStore, from: &str, to: &str) -> Option<String> {
+    /// 12 December 2026 in Toronto: 05:00 UTC to 05:00 UTC the next day.
+    fn december_12() -> LocalDay {
+        LocalDay::containing(toronto_time(2026, 12, 12, 12, 0, 0))
+    }
+
+    async fn latest_in(store: &InMemorySongStore, day: LocalDay) -> Option<String> {
         store
-            .get_latest_rating_between(from.to_string(), to.to_string())
+            .get_latest_rating_between(day)
             .await
             .unwrap()
             .map(|item| item.song_id)
@@ -201,19 +209,17 @@ mod tests {
             .save_rating(rating_at("r2", "2", Some("2026-12-13 05:00:00")))
             .await
             .unwrap();
-        let (from, to) = ("2026-12-12 05:00:00", "2026-12-13 05:00:00");
+        let day = december_12();
+        let next_day = LocalDay::containing(day.end);
 
-        assert_eq!(latest_between(&store, from, to).await.as_deref(), Some("1"));
-        assert_eq!(
-            latest_between(&store, to, "2026-12-14 05:00:00")
-                .await
-                .as_deref(),
-            Some("2")
-        );
-        assert_eq!(
-            latest_between(&store, "2026-12-12 05:00:01", "2026-12-13 04:59:59").await,
-            None
-        );
+        assert_eq!(latest_in(&store, day).await.as_deref(), Some("1"));
+        assert_eq!(latest_in(&store, next_day).await.as_deref(), Some("2"));
+        // Narrowing the day by one second at each end leaves both ratings outside it.
+        let inside = LocalDay {
+            start: day.start + 1,
+            end: day.end - 1,
+        };
+        assert_eq!(latest_in(&store, inside).await, None);
     }
 
     #[tokio::test]
@@ -229,12 +235,11 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let (from, to) = ("2026-12-12 05:00:00", "2026-12-13 05:00:00");
 
         // Songs 2 and 3 share the newest time: the higher song number wins.
-        assert_eq!(latest_between(&store, from, to).await.as_deref(), Some("3"));
+        assert_eq!(latest_in(&store, december_12()).await.as_deref(), Some("3"));
         let item = store
-            .get_latest_rating_between(from.to_string(), to.to_string())
+            .get_latest_rating_between(december_12())
             .await
             .unwrap()
             .unwrap();
@@ -252,10 +257,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            latest_between(&store, "2026-12-12 05:00:00", "2026-12-13 05:00:00").await,
-            None
-        );
+        assert_eq!(latest_in(&store, december_12()).await, None);
     }
     #[tokio::test]
     async fn test_in_memory_song_store_without_songs_has_no_daily_selection() {

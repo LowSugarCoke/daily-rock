@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { fetchDailySelection, submitRating } from "./daily-client";
+import {
+  fetchDailySelection,
+  isAlreadyRatedToday,
+  submitRating,
+} from "./daily-client";
+import { ApiError } from "./api";
 
 const song = {
   id: "1",
@@ -36,6 +41,7 @@ describe("daily client", () => {
           rating: null,
           note: null,
           has_next_song: true,
+          unlocks_at: null,
         }),
       } as Response);
 
@@ -45,6 +51,7 @@ describe("daily client", () => {
         rating: null,
         note: null,
         has_next_song: true,
+        unlocks_at: null,
       });
       expect(fetch).toHaveBeenCalledWith("/api/daily_selection");
     });
@@ -59,6 +66,7 @@ describe("daily client", () => {
           rating: 4,
           note: "great riff",
           has_next_song: false,
+          unlocks_at: "2026-12-13T05:00:00Z",
         }),
       } as Response);
 
@@ -68,6 +76,7 @@ describe("daily client", () => {
         rating: 4,
         note: "great riff",
         has_next_song: false,
+        unlocks_at: "2026-12-13T05:00:00Z",
       });
     });
 
@@ -84,6 +93,7 @@ describe("daily client", () => {
         rating: null,
         note: null,
         has_next_song: true,
+        unlocks_at: null,
       });
     });
 
@@ -109,7 +119,56 @@ describe("daily client", () => {
     });
   });
 
+  describe("isAlreadyRatedToday", () => {
+    test("is true for the API's already-rated-today refusal", () => {
+      expect(
+        isAlreadyRatedToday(
+          new ApiError("Come back tomorrow", 400, "already-rated-today")
+        )
+      ).toBe(true);
+    });
+
+    test("is false for other errors", () => {
+      expect(isAlreadyRatedToday(new ApiError("Nope", 400))).toBe(false);
+      expect(
+        isAlreadyRatedToday(new ApiError("Nope", 400, "something-else"))
+      ).toBe(false);
+      expect(
+        isAlreadyRatedToday(new ApiError("Boom", 500, "already-rated-today"))
+      ).toBe(false);
+      expect(isAlreadyRatedToday(new Error("already-rated-today"))).toBe(false);
+      expect(isAlreadyRatedToday(null)).toBe(false);
+    });
+  });
+
   describe("submitRating", () => {
+    test("rejects with the API's error code from the response header", async () => {
+      vi.mocked(fetch).mockResolvedValue(
+        new Response('"Come back tomorrow"', {
+          status: 400,
+          headers: { "x-error-code": "already-rated-today" },
+        })
+      );
+
+      const error = await submitRating(input).catch((err) => err);
+
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error.message).toBe("Come back tomorrow");
+      expect(error.code).toBe("already-rated-today");
+      expect(isAlreadyRatedToday(error)).toBe(true);
+    });
+
+    test("has no error code when the API sent none", async () => {
+      vi.mocked(fetch).mockResolvedValue(
+        new Response('"Nope"', { status: 400 })
+      );
+
+      const error = await submitRating(input).catch((err) => err);
+
+      expect(error.code).toBeNull();
+      expect(isAlreadyRatedToday(error)).toBe(false);
+    });
+
     test("posts the rating with a trimmed note", async () => {
       vi.mocked(fetch).mockResolvedValue({
         ok: true,

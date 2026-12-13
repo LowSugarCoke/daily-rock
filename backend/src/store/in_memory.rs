@@ -1,5 +1,7 @@
 use super::models::{HistoryItem, HistoryQuery, Rating, Song};
+use super::timestamp::format_timestamp;
 use super::SongStore;
+use crate::local_day::LocalDay;
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -168,10 +170,10 @@ impl SongStore for InMemorySongStore {
 
     fn get_latest_rating_between(
         &self,
-        from: String,
-        to: String,
+        day: LocalDay,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
+            let (from, to) = (format_timestamp(day.start), format_timestamp(day.end));
             let ratings = self.ratings.lock().unwrap();
             // Like the D1 query: an inner join with the songs, newest timestamp first, and
             // the higher song number first among equal timestamps.

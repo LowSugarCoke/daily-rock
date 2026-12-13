@@ -46,9 +46,9 @@ pub async fn get_current_daily_selection(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(selection)))
 }
 
-/// The message for a song that is not the one to rate.
+/// The message for a song that is not the Daily Selection.
 pub const ONLY_TODAYS_SONG: &str = "Only today's song can be rated";
-/// The message for a new song when today's song is already rated.
+/// The message for a new song when today's Daily Selection is already rated.
 pub const ALREADY_RATED_TODAY: &str =
     "Today's song is already rated. The next song unlocks tomorrow.";
 
@@ -116,7 +116,7 @@ pub async fn submit_rating(
     {
         RateCheck::Allowed => {}
         RateCheck::AlreadyRatedToday => {
-            return Err(AppError::BadRequest(ALREADY_RATED_TODAY.to_string()));
+            return Err(AppError::AlreadyRatedToday);
         }
         RateCheck::NotTodaysSong => {
             return Err(AppError::BadRequest(ONLY_TODAYS_SONG.to_string()));
@@ -130,7 +130,7 @@ pub async fn submit_rating(
         note: payload.note,
         // Stamped by the app's clock, not the database's, so the day a song counts as heard
         // and the day it is checked against come from the same `now` (and tests can move it).
-        timestamp: Some(crate::local_day::format_timestamp(state.clock.now_unix())),
+        timestamp: Some(crate::store::format_timestamp(state.clock.now_unix())),
     };
 
     state.song_store.save_rating(rating).await?;

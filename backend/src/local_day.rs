@@ -9,8 +9,8 @@
 //! used other rules and are not modelled; the app did not exist then.
 //!
 //! Times are Unix seconds (UTC). The database stores ratings as `YYYY-MM-DD HH:MM:SS`
-//! UTC text (`CURRENT_TIMESTAMP`), which sorts like the time itself, so a day is turned
-//! into a `[start, end)` pair of such strings and the store compares text.
+//! UTC text (`CURRENT_TIMESTAMP`), which sorts like the time itself, so the store turns a
+//! day's `[start, end)` into a pair of such strings (see `store::timestamp`) and compares text.
 
 /// The zone whose midnight starts a new day. The one place the zone is named.
 pub const DAY_TIME_ZONE: &str = "America/Toronto";
@@ -36,16 +36,6 @@ impl LocalDay {
             start: local_midnight(local_days),
             end: local_midnight(local_days + 1),
         }
-    }
-
-    /// `start` as the database's `YYYY-MM-DD HH:MM:SS` UTC text.
-    pub fn start_timestamp(&self) -> String {
-        format_timestamp(self.start)
-    }
-
-    /// `end` as the database's `YYYY-MM-DD HH:MM:SS` UTC text.
-    pub fn end_timestamp(&self) -> String {
-        format_timestamp(self.end)
     }
 }
 
@@ -80,20 +70,9 @@ fn local_midnight(local_days: i64) -> i64 {
 }
 
 /// The instant of a Toronto wall-clock time, for building readable test times.
+#[cfg(any(test, feature = "test-support"))]
 pub fn toronto_time(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
     local_to_unix(days_from_civil(year, month, day) * DAY_SECS + hour * 3600 + minute * 60 + second)
-}
-
-/// `unix` as the database writes `CURRENT_TIMESTAMP`: `YYYY-MM-DD HH:MM:SS` in UTC.
-pub fn format_timestamp(unix: i64) -> String {
-    let (year, month, day) = civil_from_days(unix.div_euclid(DAY_SECS));
-    let secs = unix.rem_euclid(DAY_SECS);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
-        secs / 3600,
-        secs % 3600 / 60,
-        secs % 60
-    )
 }
 
 /// The day of the month of the `n`th Sunday (1-based) of `month` in `year`.
@@ -114,7 +93,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The `(year, month, day)` of a day count since 1970-01-01 (inverse of `days_from_civil`).
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let era = days.div_euclid(146_097);
     let day_of_era = days - era * 146_097;
@@ -135,19 +114,11 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::format_timestamp;
 
     fn day_of(unix: i64) -> (String, String) {
         let day = LocalDay::containing(unix);
-        (day.start_timestamp(), day.end_timestamp())
-    }
-
-    #[test]
-    fn test_formats_timestamps_like_current_timestamp() {
-        assert_eq!(format_timestamp(0), "1970-01-01 00:00:00");
-        assert_eq!(format_timestamp(1_800_000_000), "2027-01-15 08:00:00");
-        assert_eq!(format_timestamp(-1), "1969-12-31 23:59:59");
-        // A leap day.
-        assert_eq!(format_timestamp(1_709_251_199), "2024-02-29 23:59:59");
+        (format_timestamp(day.start), format_timestamp(day.end))
     }
 
     #[test]
@@ -234,8 +205,8 @@ mod tests {
     #[test]
     fn test_the_spring_forward_day_is_23_hours_long() {
         let day = LocalDay::containing(toronto_time(2026, 3, 8, 12, 0, 0));
-        assert_eq!(day.start_timestamp(), "2026-03-08 05:00:00"); // 00:00 EST
-        assert_eq!(day.end_timestamp(), "2026-03-09 04:00:00"); // 00:00 EDT
+        assert_eq!(format_timestamp(day.start), "2026-03-08 05:00:00"); // 00:00 EST
+        assert_eq!(format_timestamp(day.end), "2026-03-09 04:00:00"); // 00:00 EDT
         assert_eq!(day.end - day.start, 23 * 3600);
         // The hour that is skipped (02:00 to 03:00) has no clock time, but the
         // instants on either side of the change belong to the same day.
@@ -245,15 +216,15 @@ mod tests {
         assert_eq!(after, day);
         // 2027 too.
         let day_2027 = LocalDay::containing(toronto_time(2027, 3, 14, 12, 0, 0));
-        assert_eq!(day_2027.start_timestamp(), "2027-03-14 05:00:00");
+        assert_eq!(format_timestamp(day_2027.start), "2027-03-14 05:00:00");
         assert_eq!(day_2027.end - day_2027.start, 23 * 3600);
     }
 
     #[test]
     fn test_the_fall_back_day_is_25_hours_long() {
         let day = LocalDay::containing(toronto_time(2026, 11, 1, 12, 0, 0));
-        assert_eq!(day.start_timestamp(), "2026-11-01 04:00:00"); // 00:00 EDT
-        assert_eq!(day.end_timestamp(), "2026-11-02 05:00:00"); // 00:00 EST
+        assert_eq!(format_timestamp(day.start), "2026-11-01 04:00:00"); // 00:00 EDT
+        assert_eq!(format_timestamp(day.end), "2026-11-02 05:00:00"); // 00:00 EST
         assert_eq!(day.end - day.start, 25 * 3600);
         // Both 01:30s (EDT and EST) are inside the one day.
         let first_0130 = day.start + 3600 + 1800;
@@ -262,7 +233,7 @@ mod tests {
         assert_eq!(LocalDay::containing(second_0130), day);
         // 2027 too.
         let day_2027 = LocalDay::containing(toronto_time(2027, 11, 7, 12, 0, 0));
-        assert_eq!(day_2027.start_timestamp(), "2027-11-07 04:00:00");
+        assert_eq!(format_timestamp(day_2027.start), "2027-11-07 04:00:00");
         assert_eq!(day_2027.end - day_2027.start, 25 * 3600);
     }
 

@@ -472,6 +472,58 @@ describe("Home Component", () => {
     ).not.toBeInTheDocument();
   });
 
+  test("shows the rating at once, but not the unlock message until the API says whether a song is waiting", async () => {
+    let resolveConfirm: (value: Response) => void = () => {};
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => "ok" } as Response;
+      }
+      selectionCalls++;
+      if (selectionCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => mockSong,
+        } as Response;
+      }
+      return new Promise<Response>((resolve) => {
+        resolveConfirm = resolve;
+      });
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 3 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    // The rating shows at once; whether another song waits is still unknown.
+    expect(
+      await screen.findByRole("img", { name: "Your rating: Good" })
+    ).toBeVisible();
+    await waitFor(() => expect(selectionCalls).toBe(2));
+    expect(screen.getByText("No notes today.")).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    // The API answers: the last song of the catalog, so there is nothing to unlock.
+    resolveConfirm({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...mockSong,
+        rated_today: true,
+        rating: 3,
+        note: null,
+        has_next_song: false,
+      }),
+    } as Response);
+    expect(await screen.findByText(/That was the last song/)).toBeVisible();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
+  });
+
   test("shows the rating at once even when the confirming request fails", async () => {
     let selectionCalls = 0;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
@@ -495,12 +547,16 @@ describe("Home Component", () => {
     fireEvent.click(screen.getByLabelText("Rate 3 stars"));
     fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
 
-    expect(
-      await screen.findByText("Next song unlocks tomorrow.")
-    ).toBeVisible();
+    expect(await screen.findByText("No notes today.")).toBeVisible();
     await waitFor(() => expect(selectionCalls).toBe(2));
-    expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
-    expect(screen.getByText("No notes today.")).toBeVisible();
+    // The failed confirmation keeps the rated song on screen, without a guess
+    // about tomorrow.
+    expect(
+      screen.getByRole("img", { name: "Your rating: Good" })
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Next song unlocks tomorrow.")
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Failed to load/)).not.toBeInTheDocument();
   });
 
@@ -615,15 +671,54 @@ describe("Home Component", () => {
     vi.restoreAllMocks();
   });
 
-  test("shows the API's refusal when a second song is rated on the same day", async () => {
+  test("switches to the rated song when the API says today's song was already rated elsewhere", async () => {
+    let selectionCalls = 0;
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       const urlStr = typeof url === "string" ? url : (url as Request).url || "";
       if (urlStr.includes("/api/ratings") && init?.method === "POST") {
         return new Response(
           '"Today\'s song is already rated. The next song unlocks tomorrow."',
-          { status: 400 }
+          { status: 400, headers: { "x-error-code": "already-rated-today" } }
         );
       }
+      selectionCalls++;
+      // Another tab rated a different song since this page loaded.
+      const payload =
+        selectionCalls === 1
+          ? mockSong
+          : {
+              ...mockNextSong,
+              rated_today: true,
+              rating: 4,
+              note: "From the other tab",
+              has_next_song: true,
+              unlocks_at: "2026-12-13T05:00:00Z",
+            };
+      return { ok: true, status: 200, json: async () => payload } as Response;
+    });
+
+    render(<Home />);
+    await screen.findByText("Johnny B. Goode");
+    fireEvent.click(screen.getByLabelText("Rate 4 stars"));
+    fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
+
+    expect(await screen.findByText("Whole Lotta Love")).toBeInTheDocument();
+    expect(screen.getByText("From the other tab")).toBeVisible();
+    expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
+    expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
+    expect(mockRefresh).not.toHaveBeenCalled();
+  });
+
+  test("keeps the form and shows the message for a 400 that is not the already-rated refusal", async () => {
+    let selectionCalls = 0;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const urlStr = typeof url === "string" ? url : (url as Request).url || "";
+      if (urlStr.includes("/api/ratings") && init?.method === "POST") {
+        return new Response('"Only today\'s song can be rated"', {
+          status: 400,
+        });
+      }
+      selectionCalls++;
       return { ok: true, status: 200, json: async () => mockSong } as Response;
     });
 
@@ -633,13 +728,11 @@ describe("Home Component", () => {
     fireEvent.click(screen.getByRole("button", { name: /Save to diary/i }));
 
     expect(
-      await screen.findByText(
-        "Today's song is already rated. The next song unlocks tomorrow."
-      )
+      await screen.findByText("Only today's song can be rated")
     ).toBeInTheDocument();
-    expect(screen.getByText("Johnny B. Goode")).toBeInTheDocument();
     expect(screen.getByText("Rate this Song")).toBeInTheDocument();
-    expect(mockRefresh).not.toHaveBeenCalled();
+    // No second load of the selection.
+    expect(selectionCalls).toBe(1);
   });
   test("does not refresh the history when saving fails", async () => {
     vi.mocked(fetch).mockImplementation(async (url, init) => {

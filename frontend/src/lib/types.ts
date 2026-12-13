@@ -21,6 +21,9 @@ export interface DailySelection extends Song {
   note: string | null;
   // False after the last song of the catalog: nothing unlocks tomorrow.
   has_next_song: boolean;
+  // When the next song unlocks: the next Toronto midnight, as an ISO 8601 UTC
+  // instant. null until the song is rated.
+  unlocks_at: string | null;
 }
 
 // One rated song from /api/history: the song's fields (keyed by `song_id`

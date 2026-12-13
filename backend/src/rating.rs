@@ -69,7 +69,8 @@ pub fn new_rating_id() -> String {
 mod tests {
     use super::*;
     use crate::clock::TestClock;
-    use crate::local_day::{format_timestamp, toronto_time};
+    use crate::local_day::toronto_time;
+    use crate::store::format_timestamp;
     use crate::store::{FailingStore, InMemorySongStore, Rating, StoreOp};
 
     /// A rating of `song_id` made at the Toronto time given.

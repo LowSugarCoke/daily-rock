@@ -30,6 +30,7 @@ type DailySelection = {
   rating: number | null;
   note: string | null;
   has_next_song: boolean;
+  unlocks_at: string | null;
 };
 
 type HistoryItem = {
@@ -89,6 +90,8 @@ test.describe("Ratings API (D1)", () => {
     expect(song.title).toBeTruthy();
     expect(Array.isArray(song.genre_tags)).toBe(true);
     expect(typeof song.rated_today).toBe("boolean");
+    // Unrated songs have no unlock time yet; rated ones carry the next Toronto midnight.
+    if (!song.rated_today) expect(song.unlocks_at).toBeNull();
   });
 
   test("POST /api/ratings saves a rating for the current daily selection", async ({
@@ -109,6 +112,11 @@ test.describe("Ratings API (D1)", () => {
     expect(after.rated_today).toBe(true);
     expect(after.rating).toBe(3);
     expect(after.note).toBe(ORIGINAL_NOTE);
+    // The next song unlocks at a Toronto midnight: an ISO UTC instant in the next 25 hours.
+    expect(after.unlocks_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
+    const untilUnlock = Date.parse(after.unlocks_at as string) - Date.now();
+    expect(untilUnlock).toBeGreaterThan(0);
+    expect(untilUnlock).toBeLessThanOrEqual(25 * 60 * 60 * 1000);
     // The response still carries the song's own fields.
     expect(after.title).toBe(current.title);
   });
@@ -128,6 +136,8 @@ test.describe("Ratings API (D1)", () => {
     });
     expect(response.status()).toBe(400);
     expect(await response.json()).toBe(ALREADY_RATED_TODAY);
+    // The page tells this refusal from the others by its code.
+    expect(response.headers()["x-error-code"]).toBe("already-rated-today");
     expect((await getHistory(request)).map((i) => i.song_id)).not.toContain(
       nextId
     );

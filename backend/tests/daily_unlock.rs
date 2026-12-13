@@ -7,7 +7,8 @@ use backend::app_with_store_and_clock;
 use backend::clock::TestClock;
 use backend::daily::DailySelection;
 use backend::handlers::{ALREADY_RATED_TODAY, ONLY_TODAYS_SONG};
-use backend::store::{HistoryItem, InMemorySongStore};
+use backend::local_day::toronto_time;
+use backend::store::{format_timestamp, HistoryItem, InMemorySongStore, Rating};
 use http::StatusCode;
 use serde_json::json;
 use std::sync::Arc;
@@ -55,6 +56,8 @@ async fn an_unrated_song_is_todays_selection_and_open_for_rating() {
     assert_eq!(selection.rating, None);
     assert_eq!(selection.note, None);
     assert!(selection.has_next_song);
+    // Nothing to count down to until the song is rated.
+    assert_eq!(selection.unlocks_at, None);
 }
 
 #[tokio::test]
@@ -78,6 +81,8 @@ async fn the_response_keeps_the_plain_song_fields_and_is_never_cached() {
     assert_eq!(body["rating"], 5);
     assert_eq!(body["note"], "note 1/5");
     assert_eq!(body["has_next_song"], true);
+    // The next Toronto midnight (00:00 EST on the 13th is 05:00 UTC), as an ISO UTC instant.
+    assert_eq!(body["unlocks_at"], "2026-12-13T05:00:00Z");
 }
 
 #[tokio::test]
@@ -144,7 +149,7 @@ async fn half_past_eleven_in_toronto_is_still_the_same_day_although_utc_is_alrea
         .assert_status(StatusCode::CREATED);
     assert_eq!(history(&server).await[0].timestamp, "2026-12-13 04:30:00");
 
-    // The same Toronto evening, a few minutes later: still today's song.
+    // The same Toronto evening, a few minutes later: still the Daily Selection.
     clock.set_toronto(2026, 12, 12, 23, 59);
     let selection = today(&server).await;
     assert_eq!(selection.song.id, "1");
@@ -239,7 +244,7 @@ async fn re_rating_an_old_song_today_does_not_use_up_todays_new_song() {
         .assert_status(StatusCode::CREATED);
     clock.set_toronto(2026, 12, 13, 8, 0);
 
-    // Song 1 was heard yesterday; changing its rating today does not count as today's song.
+    // Song 1 was heard yesterday; changing its rating today does not make it today's Daily Selection.
     rate(&server, "1", 1)
         .await
         .assert_status(StatusCode::CREATED);
@@ -276,8 +281,8 @@ async fn re_rating_an_old_song_after_todays_song_does_not_replace_todays_song() 
         .await
         .assert_status(StatusCode::CREATED);
 
-    // Song 1's rating was edited later than song 2 was first rated, but today's song is
-    // the one first heard today.
+    // Song 1's rating was edited later than song 2 was first rated, but today's Daily
+    // Selection is the one first heard today.
     let selection = today(&server).await;
     assert_eq!(selection.song.id, "2");
     assert_eq!(selection.rating, Some(5));
@@ -424,4 +429,151 @@ async fn the_2027_changes_follow_the_same_rules() {
     assert!(today(&server).await.rated_today);
     clock.set_toronto(2027, 11, 8, 0, 30);
     assert_eq!(today(&server).await.song.id, "3");
+}
+
+/// A Toronto wall-clock time: year, month, day, hour, minute.
+type At = (i64, i64, i64, i64, i64);
+
+/// An app whose store already holds `ratings` (song id and the Toronto time it was rated),
+/// as a database that was filled before this rule existed, with `extra_songs` more songs
+/// after the three in the catalog.
+fn app_with_ratings(
+    ratings: &[(&str, At)],
+    extra_songs: usize,
+    now: At,
+) -> (TestServer, Arc<TestClock>) {
+    let mut store = InMemorySongStore::new();
+    for n in 0..extra_songs {
+        let mut song = store.songs[2].clone();
+        song.id = (4 + n).to_string();
+        song.title = format!("Extra song {}", 4 + n);
+        store.songs.push(song);
+    }
+    for (song_id, (year, month, day, hour, minute)) in ratings {
+        let timestamp = format_timestamp(toronto_time(*year, *month, *day, *hour, *minute, 0));
+        store.ratings.lock().unwrap().push(Rating {
+            id: format!("seed-{song_id}"),
+            daily_selection_id: song_id.to_string(),
+            rating: 4,
+            note: None,
+            timestamp: Some(timestamp),
+        });
+    }
+    let clock = Arc::new(TestClock::at_toronto(now.0, now.1, now.2, now.3, now.4));
+    let app = app_with_store_and_clock(Arc::new(store), AccessMode::Disabled, clock.clone());
+    (TestServer::new(app), clock)
+}
+
+#[tokio::test]
+async fn a_song_that_is_not_the_first_unrated_one_can_be_todays_rated_selection() {
+    // The deploy-day case: song 3 was rated this evening under the old rule, and songs
+    // 1 and 2 were never rated.
+    let (server, clock) =
+        app_with_ratings(&[("3", (2026, 12, 12, 19, 59))], 0, (2026, 12, 12, 21, 0));
+
+    let selection = today(&server).await;
+    assert_eq!(selection.song.id, "3");
+    assert!(selection.rated_today);
+    assert_eq!(selection.rating, Some(4));
+    assert!(selection.has_next_song, "songs 1 and 2 are still unheard");
+    assert_eq!(
+        selection.unlocks_at.as_deref(),
+        Some("2026-12-13T05:00:00Z")
+    );
+
+    // Today's slot is used, so song 1 (the first unrated) is refused with the come-back message.
+    let response = rate(&server, "1", 5).await;
+    response.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(response.json::<String>(), ALREADY_RATED_TODAY);
+    assert_eq!(history(&server).await.len(), 1);
+
+    // Tomorrow the first unrated song unlocks.
+    clock.set_toronto(2026, 12, 13, 0, 1);
+    let selection = today(&server).await;
+    assert_eq!(selection.song.id, "1");
+    assert!(!selection.rated_today);
+}
+
+#[tokio::test]
+async fn a_song_rated_out_of_order_is_skipped_when_its_turn_comes() {
+    // Song 3 was rated on the 12th (outside the one-a-day flow), with a fourth song waiting.
+    let (server, clock) =
+        app_with_ratings(&[("3", (2026, 12, 12, 19, 59))], 1, (2026, 12, 13, 9, 0));
+
+    assert_eq!(today(&server).await.song.id, "1");
+    rate(&server, "1", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+
+    clock.set_toronto(2026, 12, 14, 9, 0);
+    assert_eq!(today(&server).await.song.id, "2");
+    rate(&server, "2", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert!(today(&server).await.has_next_song);
+
+    // Song 3 has its rating already, so the next song is 4, not 3.
+    clock.set_toronto(2026, 12, 15, 9, 0);
+    let selection = today(&server).await;
+    assert_eq!(selection.song.id, "4");
+    assert!(!selection.rated_today);
+    rate(&server, "3", 5)
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    rate(&server, "4", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert!(!today(&server).await.has_next_song);
+}
+
+#[tokio::test]
+async fn the_last_song_rated_today_has_no_next_song_even_after_out_of_order_ratings() {
+    // Songs 1 and 2 were heard earlier; song 3, the last, is today's.
+    let (server, _clock) = app_with_ratings(
+        &[
+            ("1", (2026, 12, 10, 9, 0)),
+            ("2", (2026, 12, 11, 9, 0)),
+            ("3", (2026, 12, 12, 9, 0)),
+        ],
+        0,
+        (2026, 12, 12, 21, 0),
+    );
+
+    let selection = today(&server).await;
+    assert_eq!(selection.song.id, "3");
+    assert!(selection.rated_today);
+    assert!(!selection.has_next_song);
+}
+
+#[tokio::test]
+async fn unlocks_at_is_the_next_toronto_midnight_in_summer_and_on_dst_days() {
+    // Summer: 00:00 EDT on 2 July is 04:00 UTC.
+    let (server, _clock) = app_at(2026, 7, 1, 9, 0);
+    rate(&server, "1", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(
+        today(&server).await.unlocks_at.as_deref(),
+        Some("2026-07-02T04:00:00Z")
+    );
+
+    // The 23-hour spring-forward day ends at 00:00 EDT on the 9th (04:00 UTC).
+    let (server, _clock) = app_at(2026, 3, 8, 12, 0);
+    rate(&server, "1", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(
+        today(&server).await.unlocks_at.as_deref(),
+        Some("2026-03-09T04:00:00Z")
+    );
+
+    // The 25-hour fall-back day ends at 00:00 EST on the 2nd (05:00 UTC).
+    let (server, _clock) = app_at(2026, 11, 1, 12, 0);
+    rate(&server, "1", 4)
+        .await
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(
+        today(&server).await.unlocks_at.as_deref(),
+        Some("2026-11-02T05:00:00Z")
+    );
 }
