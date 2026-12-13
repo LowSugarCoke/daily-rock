@@ -517,9 +517,11 @@ async fn a_song_rated_out_of_order_is_skipped_when_its_turn_comes() {
     let selection = today(&server).await;
     assert_eq!(selection.song.id, "4");
     assert!(!selection.rated_today);
+    // Song 3 can still be re-rated (it has a rating), and that does not use up the day.
     rate(&server, "3", 5)
         .await
-        .assert_status(StatusCode::BAD_REQUEST);
+        .assert_status(StatusCode::CREATED);
+    assert_eq!(today(&server).await.song.id, "4");
     rate(&server, "4", 4)
         .await
         .assert_status(StatusCode::CREATED);
