@@ -64,11 +64,11 @@ test.describe("Daily Rock Home Page", () => {
         contentType: "application/json",
         body: JSON.stringify({
           id: "1",
-          title: "Johnny B. Goode",
-          artist: "Chuck Berry",
+          title: "Rock Around the Clock",
+          artist: "Bill Haley & His Comets",
           era: "1950s",
           genre_tags: ["Rock 'n' Roll"],
-          youtube_id: "T38v3-SSGcM",
+          youtube_id: "VsAlSuEG26A",
         }),
       });
     });

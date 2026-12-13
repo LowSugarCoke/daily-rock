@@ -1,6 +1,6 @@
 # daily-rock
 
-A personal platform for systematically listening to rock music, one song a day, starting from classic rock and expanding over time. Tracks ratings, notes, and listening history for each song; supports a read-only share link for friends.
+A personal platform for systematically listening to rock music, one song a day, through VH1's "100 Greatest Rock & Roll Songs" (2000) in chronological order, from 1954 to 1991 (see [ADR 0008](docs/adr/0008-vh1-100-greatest-catalog.md) and [the list](docs/catalog/vh1-100.md)). Tracks ratings, notes, and listening history for each song; supports a read-only share link for friends.
 
 Stack: Rust (Axum) on Cloudflare Workers + D1 for the backend, and a Next.js (PWA) static export for the frontend. In production one Cloudflare Worker serves both (see [Deploy](#deploy)).
 
@@ -113,7 +113,7 @@ The frontend is attached through the `web` environment of `backend/wrangler.toml
 
 ### Later deploys
 
-Run `npm run deploy` from `frontend/` again (Linux/macOS/WSL), or deploy a CI build (below). If the Rust code adds a migration, apply it first with the `d1 migrations apply ... --remote` command above.
+Run `npm run deploy` from `frontend/` again (Linux/macOS/WSL), or deploy a CI build (below). If the Rust code adds a migration, apply it first with the `d1 migrations apply ... --remote` command above. Migration 0005 replaces the whole song catalog with the VH1 list and moves existing ratings to the same songs' new ids (see [ADR 0008](docs/adr/0008-vh1-100-greatest-catalog.md)); apply it once, before deploying the matching build.
 
 > **Always deploy with `--env web`.** The frontend assets are only part of that environment, so a plain `wrangler deploy` (for example from `backend/`) uploads the API only and **removes the frontend** from the live Worker. Wrangler warns when no environment is given; do not ignore it. (`npx wrangler dev` in `backend/` still works for backend-only development.)
 
