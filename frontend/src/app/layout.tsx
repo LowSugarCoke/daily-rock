@@ -24,6 +24,9 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: "#f7f3ec",
+  // Draw under the notch / Dynamic Island so env(safe-area-inset-*) is set; the
+  // layout then keeps its content clear of them (see --safe-* in globals.css).
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
