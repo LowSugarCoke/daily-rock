@@ -9,14 +9,26 @@ import { describe, expect, test } from "vitest";
 const root = join(import.meta.dirname);
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
-// Every rule that sets the page gutters, found by file so a new page is noticed.
-const pageCss = [
-  "app/page.module.css",
-  "app/history/page.module.css",
-  "app/history/entry/page.module.css",
-  "app/not-found.module.css",
-];
+// Every page stylesheet is discovered by walking src/app, so a new page.module.css
+// (or a not-found.module.css) is checked automatically instead of being forgotten.
+const walkCss = (dir: string, out: string[] = []): string[] => {
+  for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+    const rel = join(dir, e.name);
+    if (e.isDirectory()) walkCss(rel, out);
+    else if (e.name === "page.module.css" || e.name === "not-found.module.css")
+      out.push(rel);
+  }
+  return out.sort();
+};
+const pageCss = walkCss("app");
 
+// Split a stylesheet into the rules before the first @media and the @media block.
+const splitAtMedia = (css: string) => {
+  const i = css.indexOf("@media");
+  return { base: css.slice(0, i), media: css.slice(i) };
+};
+const ruleOf = (css: string, selector: string) =>
+  css.match(new RegExp(`${selector}\\s*\\{[^}]*\\}`, "g")) ?? [];
 describe("safe-area insets", () => {
   test("globals.css exposes each inset with a 0px fallback", () => {
     const css = read("app/globals.css");
@@ -31,14 +43,23 @@ describe("safe-area insets", () => {
 
   test("the header is pushed below the Dynamic Island and grows by the inset", () => {
     const css = read("components/AppShell.module.css");
-    const bars = css.match(/\.bar\s*\{[^}]*\}/g) ?? [];
-    expect(bars).toHaveLength(2); // base + the max-width: 640px override
-    for (const bar of bars) {
-      expect(bar).toMatch(/padding-top:\s*var\(--safe-top\)/);
-      expect(bar).toMatch(/height:\s*calc\(\d+px \+ var\(--safe-top\)\)/);
-      expect(bar).toMatch(/padding-left:\s*max\(\d+px,\s*var\(--safe-left\)\)/);
-      expect(bar).toMatch(
-        /padding-right:\s*max\(\d+px,\s*var\(--safe-right\)\)/
+    const { base, media } = splitAtMedia(css);
+    expect(media).toMatch(/@media \(max-width: 640px\)/);
+    const cases = [
+      { name: "base", bar: ruleOf(base, "\\.bar"), height: 64, gutter: 32 },
+      { name: "640px", bar: ruleOf(media, "\\.bar"), height: 56, gutter: 16 },
+    ];
+    for (const { name, bar, height, gutter } of cases) {
+      expect(bar, name).toHaveLength(1);
+      expect(bar[0], name).toMatch(/padding-top:\s*var\(--safe-top\)/);
+      expect(bar[0], name).toContain(
+        `height: calc(${height}px + var(--safe-top))`
+      );
+      expect(bar[0], name).toContain(
+        `padding-left: max(${gutter}px, var(--safe-left))`
+      );
+      expect(bar[0], name).toContain(
+        `padding-right: max(${gutter}px, var(--safe-right))`
       );
     }
   });
@@ -49,26 +70,50 @@ describe("safe-area insets", () => {
     );
   });
 
+  test("page stylesheets are discovered (guards the walk itself)", () => {
+    expect(pageCss).toEqual(
+      expect.arrayContaining([
+        join("app", "page.module.css"),
+        join("app", "history", "page.module.css"),
+        join("app", "history", "entry", "page.module.css"),
+        join("app", "not-found.module.css"),
+      ])
+    );
+  });
+
   test.each(pageCss)(
     "%s keeps content clear of the sides and home indicator",
     (file) => {
-      const css = read(file);
-      const pages = css.match(/\.page\s*\{[^}]*\}/g) ?? [];
-      expect(pages.length).toBeGreaterThanOrEqual(2); // base + narrow override
-      for (const page of pages) {
-        expect(page).toMatch(
-          /padding-left:\s*max\(\d+px,\s*var\(--safe-left\)\)/
+      const { base, media } = splitAtMedia(read(file));
+      expect(media).toMatch(/@media \(max-width: 680px\)/);
+      const cases = [
+        {
+          name: "desktop",
+          rules: ruleOf(base, "\\.page"),
+          gutter: 32,
+          bottom: 64,
+        },
+        {
+          name: "680px",
+          rules: ruleOf(media, "\\.page"),
+          gutter: 16,
+          bottom: 48,
+        },
+      ];
+      for (const { name, rules, gutter, bottom } of cases) {
+        expect(rules, name).toHaveLength(1);
+        expect(rules[0], name).toContain(
+          `padding-left: max(${gutter}px, var(--safe-left))`
         );
-        expect(page).toMatch(
-          /padding-right:\s*max\(\d+px,\s*var\(--safe-right\)\)/
+        expect(rules[0], name).toContain(
+          `padding-right: max(${gutter}px, var(--safe-right))`
         );
-        expect(page).toMatch(
-          /padding-bottom:\s*calc\(\d+px \+ var\(--safe-bottom\)\)/
+        expect(rules[0], name).toContain(
+          `padding-bottom: calc(${bottom}px + var(--safe-bottom))`
         );
       }
     }
   );
-
   test("env() is only read in globals.css", () => {
     const offenders: string[] = [];
     const walk = (dir: string) => {

@@ -88,6 +88,29 @@ test.describe("safe-area insets", () => {
     await expect(main).toHaveCSS("padding-right", "47px");
   });
 
+  test("without insets the desktop gutters are 32px", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    for (const path of ["/", "/history", "/does-not-exist"]) {
+      await page.goto(path);
+      const main = page.locator("header + div > div").first();
+      await expect(main).toHaveCSS("padding-left", "32px");
+      await expect(main).toHaveCSS("padding-right", "32px");
+      await expect(page.locator("header")).toHaveCSS("padding-left", "32px");
+      await expect(page.locator("header")).toHaveCSS("padding-right", "32px");
+    }
+  });
+
+  test("without insets the narrow gutters are 16px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/", "/history", "/does-not-exist"]) {
+      await page.goto(path);
+      const main = page.locator("header + div > div").first();
+      await expect(main).toHaveCSS("padding-left", "16px");
+      await expect(main).toHaveCSS("padding-right", "16px");
+      await expect(page.locator("header")).toHaveCSS("padding-left", "16px");
+      await expect(page.locator("header")).toHaveCSS("padding-right", "16px");
+    }
+  });
   test("a small side inset never shrinks the existing gutter", async ({
     page,
   }) => {
