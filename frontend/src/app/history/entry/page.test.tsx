@@ -94,8 +94,8 @@ describe("HistoryEntryPage", () => {
     ).toBeInTheDocument();
   });
 
-  test("says so when the link has no id", async () => {
-    mockRatingId = null;
+  test("says so when the link has an empty id", async () => {
+    mockRatingId = "";
     renderPage();
 
     expect(

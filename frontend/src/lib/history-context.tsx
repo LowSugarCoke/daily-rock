@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { SessionExpiredError } from "./api";
 import { fetchHistory } from "./history-client";
 import type { HistoryItem } from "./types";
 
@@ -47,13 +48,16 @@ export function HistoryProvider({ children }: { children: React.ReactNode }) {
       setState({ items, loading: false, error: null });
     } catch (err) {
       if (!mounted.current || request !== latestRequest.current) return;
-      // A failed refresh keeps the history we already have.
-      if (hasLoaded.current) return;
-      setState({
-        items: [],
-        loading: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const error = err instanceof Error ? err.message : String(err);
+      if (hasLoaded.current) {
+        // A failed refresh keeps the history we already have, but an expired
+        // sign-in does not go away by itself, so say so.
+        if (err instanceof SessionExpiredError) {
+          setState((state) => ({ ...state, error }));
+        }
+        return;
+      }
+      setState({ items: [], loading: false, error });
     }
   }, []);
 

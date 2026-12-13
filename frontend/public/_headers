@@ -5,3 +5,8 @@
 # deploy could take up to 24h to be noticed by browsers.
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
+
+# Next fingerprints everything under /_next/static/ (the file name changes
+# whenever the content does), so browsers may keep it for a year.
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable

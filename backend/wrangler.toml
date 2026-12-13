@@ -2,6 +2,13 @@ name = "daily-rock"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-08-03"
 
+# The Worker is reachable on workers.dev (behind Cloudflare Access). Version
+# URLs and workers.dev Preview URLs stay off: a preview hostname would be a
+# second address that Access does not necessarily cover. If they are ever
+# turned on, put them behind Access too (README, "Deploy"; ADR 0007).
+workers_dev = true
+preview_urls = false
+
 [build]
 command = "cargo install -q worker-build@0.8.7 && worker-build --release"
 
@@ -11,3 +18,27 @@ database_name = "daily_rock_db"
 database_id = "581c7b0a-eec9-44b7-ad64-457222e5950d"
 migrations_dir = "migrations"
 
+# `--env web` is how the frontend ships with the API (see
+# docs/adr/0007-single-worker-static-export.md): the deploy and the CI E2E run
+# add the static export as Workers Static Assets. The top level has no [assets]
+# block so that plain `wrangler dev` works without frontend/out (backend-only
+# development and Backend CI). Wrangler does not inherit bindings or assets
+# into an environment, so the D1 binding is repeated here (keep it identical to
+# the one above); `name` keeps this the same Worker as the top level, so the
+# same secrets, database and workers.dev address apply.
+[env.web]
+name = "daily-rock"
+
+[[env.web.d1_databases]]
+binding = "DB"
+database_name = "daily_rock_db"
+database_id = "581c7b0a-eec9-44b7-ad64-457222e5950d"
+migrations_dir = "migrations"
+
+[env.web.assets]
+directory = "../frontend/out"
+# Unknown paths get the app's own 404 page (out/404.html) instead of an empty
+# 404. That setting makes the platform answer unmatched requests itself, so
+# /api/* is listed in run_worker_first to keep reaching the Rust Worker.
+not_found_handling = "404-page"
+run_worker_first = ["/api/*"]

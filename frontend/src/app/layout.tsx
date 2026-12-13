@@ -29,6 +29,17 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={caveat.variable}>
+      <head>
+        {/* Next's own manifest.ts link cannot set crossOrigin. Browsers fetch a
+            manifest without credentials unless told otherwise, and Cloudflare
+            Access would redirect that request to its login page, so the PWA
+            would not be installable. This is the only manifest link. */}
+        <link
+          rel="manifest"
+          href="/manifest.webmanifest"
+          crossOrigin="use-credentials"
+        />
+      </head>
       <body>
         <AppShell>{children}</AppShell>
         <ServiceWorkerRegister />

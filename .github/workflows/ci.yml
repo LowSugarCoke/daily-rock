@@ -64,6 +64,17 @@ jobs:
       - name: Run build
         run: npm run build
 
+      # The static export built on Linux is what should be deployed: on Windows
+      # Next 16.3 writes the per-segment prefetch files with backslash paths
+      # (see README, "Deploy").
+      - name: Upload the static export
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-out
+          path: frontend/out
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Setup Rust toolchain (for E2E backend)
         uses: dtolnay/rust-toolchain@master
         with:
@@ -83,9 +94,9 @@ jobs:
           cd ../backend
           worker-build --release
 
-      # E2E tests what ships: Playwright starts one `wrangler dev` that serves the
-      # static export built above (frontend/out) and the API on port 3001, like the
-      # deployed Worker. It reads backend/.dev.vars.
+      # E2E tests what ships: Playwright starts one `wrangler dev --env web` that
+      # serves the static export built above (frontend/out) and the API on port
+      # 3001, like the deployed Worker. It reads backend/.dev.vars.
       # Without ACCESS_DISABLED=true the API fails closed, because CI has no Cloudflare Access.
       - name: Disable Cloudflare Access for the E2E backend
         run: echo "ACCESS_DISABLED=true" > ../backend/.dev.vars

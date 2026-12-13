@@ -11,6 +11,20 @@ export class ApiError extends Error {
   }
 }
 
+// Cloudflare Access answers a request without a valid session with a redirect
+// to its login page on another origin. fetch() cannot follow that (no CORS
+// there) and fails with the same TypeError as a dead network, so the failure
+// is told apart by probing (see apiFetch).
+export const SESSION_EXPIRED_MESSAGE =
+  "Your sign-in has expired. Reload the page to sign in again.";
+
+export class SessionExpiredError extends Error {
+  constructor() {
+    super(SESSION_EXPIRED_MESSAGE);
+    this.name = "SessionExpiredError";
+  }
+}
+
 interface ApiFetchOptions {
   // Use the API's own message (JSON string, JSON object or plain text) for
   // the Error. Without it the Error is just "HTTP error! status: N", which
@@ -29,13 +43,33 @@ async function serverMessage(response: Response): Promise<string> {
   return body ? JSON.stringify(body) : "";
 }
 
+// True when a failed fetch() was an Access login redirect rather than a
+// network problem: online, and a same-origin probe is redirected (a manual
+// redirect shows up as an "opaqueredirect" response). Offline keeps the
+// original error, and so does a probe that fails or is answered normally.
+async function sessionHasExpired(err: unknown): Promise<boolean> {
+  if (!(err instanceof TypeError) || navigator.onLine === false) return false;
+  try {
+    const probe = await fetch("/api/health", { redirect: "manual" });
+    return probe.type === "opaqueredirect";
+  } catch {
+    return false;
+  }
+}
+
 // fetch() that rejects with an ApiError for any non-OK response.
 export async function apiFetch(
   url: string,
   init?: RequestInit,
   { serverMessage: useServerMessage = false }: ApiFetchOptions = {}
 ): Promise<Response> {
-  const response = init ? await fetch(url, init) : await fetch(url);
+  let response: Response;
+  try {
+    response = init ? await fetch(url, init) : await fetch(url);
+  } catch (err) {
+    if (await sessionHasExpired(err)) throw new SessionExpiredError();
+    throw err;
+  }
   if (response.ok) return response;
 
   const message = useServerMessage

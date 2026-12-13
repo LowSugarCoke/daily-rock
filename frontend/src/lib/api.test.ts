@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ApiError, apiFetch } from "./api";
+import {
+  ApiError,
+  SESSION_EXPIRED_MESSAGE,
+  SessionExpiredError,
+  apiFetch,
+} from "./api";
 
 describe("apiFetch", () => {
   beforeEach(() => {
@@ -93,6 +98,77 @@ describe("apiFetch", () => {
       await expect(
         apiFetch("/api/x", undefined, { serverMessage: true })
       ).rejects.toThrow("HTTP error! status: 500");
+    });
+  });
+
+  describe("when fetch itself fails", () => {
+    const setOnline = (online: boolean) =>
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    test("an Access redirect (expired sign-in) says to reload the page", async () => {
+      setOnline(true);
+      vi.mocked(fetch)
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce({
+          type: "opaqueredirect",
+          ok: false,
+          status: 0,
+        } as Response);
+
+      const error = await apiFetch("/api/history").catch((e) => e);
+
+      expect(error).toBeInstanceOf(SessionExpiredError);
+      expect(error.message).toBe(SESSION_EXPIRED_MESSAGE);
+      expect(SESSION_EXPIRED_MESSAGE).toMatch(/sign-in.*expired.*reload/i);
+      expect(fetch).toHaveBeenLastCalledWith("/api/health", {
+        redirect: "manual",
+      });
+    });
+
+    test("keeps the original error when the probe shows the app is reachable", async () => {
+      setOnline(true);
+      const failure = new TypeError("Failed to fetch");
+      vi.mocked(fetch)
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce({
+          type: "basic",
+          ok: true,
+          status: 200,
+        } as Response);
+
+      await expect(apiFetch("/api/history")).rejects.toBe(failure);
+    });
+
+    test("keeps the original error when the probe fails too", async () => {
+      setOnline(true);
+      const failure = new TypeError("Failed to fetch");
+      vi.mocked(fetch)
+        .mockRejectedValueOnce(failure)
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      await expect(apiFetch("/api/history")).rejects.toBe(failure);
+    });
+
+    test("offline keeps the original error without probing", async () => {
+      setOnline(false);
+      const failure = new TypeError("Failed to fetch");
+      vi.mocked(fetch).mockRejectedValueOnce(failure);
+
+      await expect(apiFetch("/api/history")).rejects.toBe(failure);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    test("only a network TypeError is probed", async () => {
+      setOnline(true);
+      const failure = new Error("boom");
+      vi.mocked(fetch).mockRejectedValueOnce(failure);
+
+      await expect(apiFetch("/api/history")).rejects.toBe(failure);
+      expect(fetch).toHaveBeenCalledTimes(1);
     });
   });
 });

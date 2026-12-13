@@ -47,9 +47,10 @@ export default defineConfig({
   webServer: process.env.CI
     ? [
         {
-          // frontend/out is built by `npm run build`. Wrangler resolves --assets
-          // against the --cwd directory (backend/), hence ../frontend/out.
-          command: `npx wrangler dev --cwd ../backend --assets ../frontend/out --port ${port}`,
+          // frontend/out is built by `npm run build`. `--env web` is the
+          // deploy configuration of backend/wrangler.toml, which attaches
+          // ../frontend/out as static assets (with the app's 404 page).
+          command: `npx wrangler dev --cwd ../backend --env web --port ${port}`,
           port,
           reuseExistingServer: false,
           timeout: 120000,

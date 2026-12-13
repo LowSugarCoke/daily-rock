@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "deploy": "next build && wrangler deploy --cwd ../backend --assets ../frontend/out",
+    "deploy": "next build && wrangler deploy --cwd ../backend --env web",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
