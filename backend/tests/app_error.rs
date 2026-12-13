@@ -114,3 +114,31 @@ async fn app_error_missing_rating_keeps_public_message() {
     response.assert_status(StatusCode::NOT_FOUND);
     assert_eq!(response.json::<String>(), "Rating not found");
 }
+
+#[tokio::test]
+async fn app_error_daily_selection_day_lookup_failure() {
+    // Today's song is found by asking what was rated today; when that fails, so does the page.
+    let store = FailingStore::new().failing(
+        StoreOp::GetLatestRatingBetween,
+        "D1 query failed: private-db",
+    );
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
+    assert_store_error(server.get("/api/daily_selection").await);
+}
+
+#[tokio::test]
+async fn app_error_submit_day_lookup_failure() {
+    let store = FailingStore::new().failing(
+        StoreOp::GetLatestRatingBetween,
+        "D1 query failed: private-db",
+    );
+    let server = TestServer::new(app_with_store(Arc::new(store), AccessMode::Disabled));
+    assert_store_error(
+        server
+            .post("/api/ratings")
+            .json(&serde_json::json!({
+                "daily_selection_id": "1", "rating": 5
+            }))
+            .await,
+    );
+}

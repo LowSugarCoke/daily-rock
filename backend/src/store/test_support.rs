@@ -13,6 +13,7 @@ pub enum StoreOp {
     GetDailySelection,
     SaveRating,
     GetHistory,
+    GetLatestRatingBetween,
     GetCatalog,
     GetRatedIds,
     HasRating,
@@ -20,10 +21,11 @@ pub enum StoreOp {
 }
 
 impl StoreOp {
-    const ALL: [StoreOp; 7] = [
+    const ALL: [StoreOp; 8] = [
         StoreOp::GetDailySelection,
         StoreOp::SaveRating,
         StoreOp::GetHistory,
+        StoreOp::GetLatestRatingBetween,
         StoreOp::GetCatalog,
         StoreOp::GetRatedIds,
         StoreOp::HasRating,
@@ -98,6 +100,17 @@ impl SongStore for FailingStore {
         match self.failure(StoreOp::GetHistory) {
             Some(message) => Box::pin(async move { Err(worker::Error::RustError(message)) }),
             None => self.inner.get_history(query),
+        }
+    }
+
+    fn get_latest_rating_between(
+        &self,
+        from: String,
+        to: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
+        match self.failure(StoreOp::GetLatestRatingBetween) {
+            Some(message) => Box::pin(async move { Err(worker::Error::RustError(message)) }),
+            None => self.inner.get_latest_rating_between(from, to),
         }
     }
 

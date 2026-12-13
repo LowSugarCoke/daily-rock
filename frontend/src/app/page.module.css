@@ -37,10 +37,6 @@
   color: var(--text-2);
 }
 
-.statusBox.success {
-  color: var(--ok);
-}
-
 .statusBox.error {
   align-items: flex-start;
 }
@@ -121,11 +117,31 @@
   transform: translateX(3px);
 }
 
-/* Rating form */
-.ratingSection {
+/* Rating form, and the rated song that replaces it for the rest of the day */
+.ratingSection,
+.doneSection {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+}
+
+.doneNote {
+  width: 100%;
+}
+
+.doneSection .ratingTitle:not(:first-child) {
+  margin-top: 18px;
+}
+
+/* Handwritten, like the empty states and the notes */
+.unlockNote {
+  margin-top: 24px;
+  font-family: var(--font-hand);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--pen);
+  transform: rotate(-1deg);
 }
 
 .ratingTitle {

@@ -8,19 +8,23 @@ import { useDailySelection } from "@/lib/use-daily-selection";
 import { useHistory } from "@/lib/history-context";
 import { useCoverTheme } from "@/lib/use-cover-theme";
 import SongSpread from "@/components/SongSpread";
-import { NoteCard, NoteInput, RatingScale } from "@/components/Diary";
+import {
+  HandwrittenText,
+  NoteCard,
+  NoteInput,
+  RatingScale,
+} from "@/components/Diary";
 
 export default function Home() {
-  const { state, reload } = useDailySelection();
+  const { state, refresh, markRated } = useDailySelection();
   const { refresh: refreshHistory } = useHistory();
-  const { song, error } = state;
+  const { song, ratedToday, error } = state;
   const loading = state.status === "loading";
 
   // Rating and progression states
   const [rating, setRating] = useState<number | null>(null);
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [saved, setSaved] = useState<boolean>(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
   useCoverTheme(song?.cover_color);
@@ -38,11 +42,13 @@ export default function Home() {
 
     try {
       await submitRating({ songId: song.id, rating, note });
-      setSaved(true);
       setRating(null);
       setNote("");
-      // Today's song is gone, so load the next one, and update the header streak.
-      reload();
+      // One song unlocks per day, so the song stays on the page, now rated, until
+      // tomorrow. Show that at once, let the API confirm it, and update the
+      // header streak.
+      markRated(rating, note.trim() || null);
+      refresh();
       void refreshHistory();
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : String(err));
@@ -63,16 +69,10 @@ export default function Home() {
           <span className={styles.eyebrow}>Today&apos;s Selection</span>
         </p>
 
-        {loading && !saved && (
+        {loading && (
           <div className={styles.statusBox}>
             <span className={styles.spinner} aria-hidden="true"></span>
             {"Loading today's selection..."}
-          </div>
-        )}
-
-        {loading && saved && (
-          <div className={`${styles.statusBox} ${styles.success}`}>
-            <span>Success! Loading next selection...</span>
           </div>
         )}
 
@@ -101,7 +101,40 @@ export default function Home() {
           </div>
         )}
 
-        {song && (
+        {song && ratedToday && (
+          <SongSpread
+            song={song}
+            stamp={`${stampDate} · Day ${Number(song.id)}`}
+          >
+            <section className={styles.doneSection}>
+              <h3 className={styles.ratingTitle}>Your rating</h3>
+              <RatingScale value={ratedToday.rating} />
+
+              <h3 className={styles.ratingTitle}>Your notes</h3>
+              <div className={styles.doneNote}>
+                <NoteCard>
+                  <HandwrittenText empty={!ratedToday.note}>
+                    {ratedToday.note ?? "No notes today."}
+                  </HandwrittenText>
+                </NoteCard>
+              </div>
+
+              {ratedToday.hasNextSong ? (
+                <p className={styles.unlockNote} role="status">
+                  Next song unlocks tomorrow.
+                </p>
+              ) : (
+                <p className={styles.unlockNote} role="status">
+                  {
+                    "That was the last song. New songs will show up here when they're added."
+                  }
+                </p>
+              )}
+            </section>
+          </SongSpread>
+        )}
+
+        {song && !ratedToday && (
           <SongSpread
             song={song}
             stamp={`${stampDate} · Day ${Number(song.id)}`}

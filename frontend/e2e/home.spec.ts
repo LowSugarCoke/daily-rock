@@ -14,6 +14,7 @@ test.describe("Daily Rock Home Page", () => {
       artist: string;
       era: string;
       genre_tags: string[];
+      rated_today: boolean;
     } = await apiResponse.json();
 
     // Navigate directly to the home page (No mocking! Real E2E integration with seeded backend SQLite)
@@ -38,14 +39,123 @@ test.describe("Daily Rock Home Page", () => {
       expected.genre_tags
     );
 
-    // Verify rating form is visible
-    await expect(page.locator("text=Rate this Song")).toBeVisible();
+    // Today's song is either waiting for its rating (the form) or already
+    // rated today (shown as done). Which one depends on what the database holds.
+    if (expected.rated_today) {
+      await expect(page.getByText("Next song unlocks tomorrow.")).toBeVisible();
+      await expect(page.locator("text=Rate this Song")).toHaveCount(0);
+    } else {
+      await expect(page.locator("text=Rate this Song")).toBeVisible();
+      await expect(
+        page.locator("button[aria-label='Rate 5 stars']")
+      ).toBeVisible();
+      await expect(
+        page.locator("textarea[placeholder*='Add private notes']")
+      ).toBeVisible();
+    }
+  });
+
+  test("shows today's song as done, with no rating form, once it is rated", async ({
+    page,
+    request,
+  }) => {
+    // Rate today's song (or re-rate it when it already was) through the real API.
+    const today: { id: string; title: string } = await (
+      await request.get("/api/daily_selection")
+    ).json();
+    const rated = await request.post("/api/ratings", {
+      data: { daily_selection_id: today.id, rating: 4, note: "home.spec" },
+    });
+    expect(rated.status()).toBe(201);
+
+    await page.goto("/");
+
+    const songCard = page.locator("[class*='songCard']");
+    await expect(songCard.locator("h2")).toHaveText(today.title);
+    await expect(page.getByText("Next song unlocks tomorrow.")).toBeVisible();
     await expect(
-      page.locator("button[aria-label='Rate 5 stars']")
+      page.getByRole("img", { name: "Your rating: Great" })
     ).toBeVisible();
+    await expect(page.getByText("home.spec")).toBeVisible();
+    await expect(page.locator("text=Rate this Song")).toHaveCount(0);
     await expect(
-      page.locator("textarea[placeholder*='Add private notes']")
-    ).toBeVisible();
+      page.getByRole("button", { name: /Save to diary/ })
+    ).toHaveCount(0);
+
+    // Reloading the page (a new session) shows the same: the song stays today's.
+    await page.reload();
+    await expect(songCard.locator("h2")).toHaveText(today.title);
+    await expect(page.getByText("Next song unlocks tomorrow.")).toBeVisible();
+  });
+
+  test("saving a rating keeps the song on the page and unlocks nothing until tomorrow", async ({
+    page,
+  }) => {
+    // The API is mocked so the unrated state does not depend on the database.
+    const song = {
+      id: "1",
+      title: "Rock Around the Clock",
+      artist: "Bill Haley & His Comets",
+      era: "1950s",
+      genre_tags: ["Rock 'n' Roll"],
+      youtube_id: "VsAlSuEG26A",
+      album: "Rock Around the Clock",
+      year: 1954,
+      cover_url: "https://example.com/cover.jpg",
+      cover_color: "#eda273",
+    };
+    let saved = false;
+    await page.route("**/api/daily_selection", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          saved
+            ? {
+                ...song,
+                rated_today: true,
+                rating: 5,
+                note: "Where it all began",
+                has_next_song: true,
+              }
+            : {
+                ...song,
+                rated_today: false,
+                rating: null,
+                note: null,
+                has_next_song: true,
+              }
+        ),
+      });
+    });
+    await page.route("**/api/ratings", async (route) => {
+      saved = true;
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify("Rating saved"),
+      });
+    });
+    await page.route("**/api/history", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "[]",
+      });
+    });
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Rate 5 stars" }).click();
+    await page.getByPlaceholder(/Add private notes/).fill("Where it all began");
+    await page.getByRole("button", { name: /Save to diary/ }).click();
+
+    await expect(page.getByText("Next song unlocks tomorrow.")).toBeVisible();
+    await expect(page.getByText("Where it all began")).toBeVisible();
+    await expect(page.locator("[class*='songCard'] h2")).toHaveText(song.title);
+    await expect(
+      page.getByText("Success! Loading next selection...")
+    ).toHaveCount(0);
+    await expect(page.locator("text=Rate this Song")).toHaveCount(0);
   });
 
   test("renders loading state while API fetch is in flight", async ({

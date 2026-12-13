@@ -166,6 +166,45 @@ impl SongStore for InMemorySongStore {
         }))
     }
 
+    fn get_latest_rating_between(
+        &self,
+        from: String,
+        to: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            let ratings = self.ratings.lock().unwrap();
+            // Like the D1 query: an inner join with the songs, newest timestamp first, and
+            // the higher song number first among equal timestamps.
+            let latest = ratings
+                .iter()
+                .filter_map(|r| {
+                    let timestamp = r.timestamp.as_deref()?;
+                    if timestamp < from.as_str() || timestamp >= to.as_str() {
+                        return None;
+                    }
+                    let song = self.songs.iter().find(|s| s.id == r.daily_selection_id)?;
+                    Some((timestamp, song.id.parse::<i64>().unwrap_or(0), r, song))
+                })
+                .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+            Ok(latest.map(|(timestamp, _, r, song)| HistoryItem {
+                rating_id: r.id.clone(),
+                song_id: song.id.clone(),
+                title: song.title.clone(),
+                artist: song.artist.clone(),
+                era: song.era.clone(),
+                genre_tags: song.genre_tags.clone(),
+                youtube_id: song.youtube_id.clone(),
+                album: song.album.clone(),
+                year: song.year,
+                cover_url: song.cover_url.clone(),
+                cover_color: song.cover_color.clone(),
+                rating: r.rating,
+                note: r.note.clone(),
+                timestamp: timestamp.to_string(),
+            }))
+        }))
+    }
+
     fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>> {
         Box::pin(SendFuture::new(async move { Ok(self.songs.clone()) }))
     }

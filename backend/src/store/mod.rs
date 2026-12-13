@@ -31,6 +31,17 @@ pub trait SongStore {
         query: HistoryQuery,
     ) -> Pin<Box<dyn Future<Output = worker::Result<Vec<HistoryItem>>> + Send + '_>>;
 
+    /// The latest rating made in `[from, to)`, with its song; `None` when nothing was
+    /// rated then. `from` and `to` are `YYYY-MM-DD HH:MM:SS` UTC text, the form of a
+    /// rating's timestamp, so both stores compare them as text. A rating keeps the timestamp
+    /// of its first save through re-rating, so this finds the song first heard in the window.
+    /// Ties go to the higher song id.
+    fn get_latest_rating_between(
+        &self,
+        from: String,
+        to: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>>;
+
     /// Every song in the catalog, in catalog order.
     fn get_catalog(&self) -> Pin<Box<dyn Future<Output = worker::Result<Vec<Song>>> + Send + '_>>;
 
@@ -161,6 +172,91 @@ mod tests {
         assert_eq!(history[0].timestamp, "2026-08-01 10:00:00");
     }
 
+    fn rating_at(id: &str, song_id: &str, timestamp: Option<&str>) -> Rating {
+        Rating {
+            id: id.to_string(),
+            daily_selection_id: song_id.to_string(),
+            rating: 4,
+            note: None,
+            timestamp: timestamp.map(str::to_string),
+        }
+    }
+
+    async fn latest_between(store: &InMemorySongStore, from: &str, to: &str) -> Option<String> {
+        store
+            .get_latest_rating_between(from.to_string(), to.to_string())
+            .await
+            .unwrap()
+            .map(|item| item.song_id)
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_includes_the_start_and_excludes_the_end() {
+        let store = InMemorySongStore::new();
+        store
+            .save_rating(rating_at("r1", "1", Some("2026-12-12 05:00:00")))
+            .await
+            .unwrap();
+        store
+            .save_rating(rating_at("r2", "2", Some("2026-12-13 05:00:00")))
+            .await
+            .unwrap();
+        let (from, to) = ("2026-12-12 05:00:00", "2026-12-13 05:00:00");
+
+        assert_eq!(latest_between(&store, from, to).await.as_deref(), Some("1"));
+        assert_eq!(
+            latest_between(&store, to, "2026-12-14 05:00:00")
+                .await
+                .as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            latest_between(&store, "2026-12-12 05:00:01", "2026-12-13 04:59:59").await,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_picks_the_newest_then_the_higher_song() {
+        let store = InMemorySongStore::new();
+        for (id, song, ts) in [
+            ("r1", "1", "2026-12-12 15:00:00"),
+            ("r2", "2", "2026-12-12 16:00:00"),
+            ("r3", "3", "2026-12-12 16:00:00"),
+        ] {
+            store
+                .save_rating(rating_at(id, song, Some(ts)))
+                .await
+                .unwrap();
+        }
+        let (from, to) = ("2026-12-12 05:00:00", "2026-12-13 05:00:00");
+
+        // Songs 2 and 3 share the newest time: the higher song number wins.
+        assert_eq!(latest_between(&store, from, to).await.as_deref(), Some("3"));
+        let item = store
+            .get_latest_rating_between(from.to_string(), to.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.rating_id, "r3");
+        assert_eq!(item.timestamp, "2026-12-12 16:00:00");
+        assert_eq!(item.title, "Bohemian Rhapsody");
+    }
+
+    #[tokio::test]
+    async fn test_in_memory_latest_rating_between_ignores_unstamped_and_orphan_ratings() {
+        let store = InMemorySongStore::new();
+        store.save_rating(rating_at("r1", "1", None)).await.unwrap();
+        store
+            .save_rating(rating_at("r2", "no-such-song", Some("2026-12-12 15:00:00")))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            latest_between(&store, "2026-12-12 05:00:00", "2026-12-13 05:00:00").await,
+            None
+        );
+    }
     #[tokio::test]
     async fn test_in_memory_song_store_without_songs_has_no_daily_selection() {
         let store = InMemorySongStore {

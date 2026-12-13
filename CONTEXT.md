@@ -13,7 +13,7 @@ The fixed list of 100 songs the app plays through: VH1's "100 Greatest Rock & Ro
 _Avoid_: Playlist, song list, library
 
 **Daily Selection**:
-The first song in the Catalog that has not been rated yet, assigned to the current day for listening and rating.
+The one song assigned to the current calendar day (America/Toronto, midnight to midnight) for listening and rating. It is the first song in the Catalog that has not been rated yet, until it is rated; then it stays the day's selection, shown as rated, until the next Toronto midnight, when the next unrated song unlocks. A missed day is not made up: after a gap there is still just one new song. See ADR 0009.
 _Avoid_: Today's song, featured song, daily pick
 
 **Rating**:

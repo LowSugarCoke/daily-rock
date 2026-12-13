@@ -11,8 +11,11 @@ use tower_service::Service;
 use worker::*;
 
 pub mod access;
+pub mod clock;
+pub mod daily;
 pub mod errors;
 pub mod handlers;
+pub mod local_day;
 pub mod progress;
 pub mod rating;
 pub mod store;
@@ -21,6 +24,8 @@ pub mod store;
 #[allow(dead_code)]
 pub struct AppState {
     pub song_store: Arc<dyn store::SongStore + Send + Sync>,
+    /// "Now" for the one-song-a-day rule; tests swap in a clock they can move.
+    pub clock: Arc<dyn clock::Clock>,
 }
 
 /// Builds the API router.
@@ -32,7 +37,19 @@ pub fn app_with_store(
     store: Arc<dyn store::SongStore + Send + Sync>,
     access: AccessMode,
 ) -> Router {
-    let state = AppState { song_store: store };
+    app_with_store_and_clock(store, access, Arc::new(clock::SystemClock))
+}
+
+/// Like pp_with_store, with the clock that decides which Toronto day it is.
+pub fn app_with_store_and_clock(
+    store: Arc<dyn store::SongStore + Send + Sync>,
+    access: AccessMode,
+    clock: Arc<dyn clock::Clock>,
+) -> Router {
+    let state = AppState {
+        song_store: store,
+        clock,
+    };
 
     let protected = Router::new()
         .route("/api/greet", get(handlers::greet))
@@ -98,7 +115,25 @@ async fn fetch(
 mod tests {
     use super::*;
     use axum_test::TestServer;
+    use clock::TestClock;
     use handlers::GreetResponse;
+
+    /// An in-memory app whose clock the test moves. It starts at 09:00 in Toronto on
+    /// 2026-12-12, so `next_day` always lands on the next Toronto day.
+    fn server_with_clock() -> (TestServer, Arc<TestClock>) {
+        let clock = Arc::new(TestClock::at_toronto(2026, 12, 12, 9, 0));
+        let app = app_with_store_and_clock(
+            Arc::new(store::InMemorySongStore::new()),
+            AccessMode::Disabled,
+            clock.clone(),
+        );
+        (TestServer::new(app), clock)
+    }
+
+    /// Moves the clock to the same time on the next day, which unlocks the next song.
+    fn next_day(clock: &TestClock) {
+        clock.advance(24 * 3600);
+    }
 
     #[tokio::test]
     async fn test_health_check() {
@@ -196,12 +231,14 @@ mod tests {
         let response = server.post("/api/ratings").json(&rating_payload).await;
         response.assert_status(axum::http::StatusCode::CREATED);
 
-        // Get current song again - should be "2" (gated progress progression)
+        // Same day: the rated song stays today's selection, now marked as rated.
         let response = server.get("/api/daily_selection").await;
         response.assert_status_ok();
-        let current_song_after: store::Song = response.json();
-        assert_eq!(current_song_after.id, "2");
-        assert_eq!(current_song_after.title, "Whole Lotta Love");
+        let current_song_after: daily::DailySelection = response.json();
+        assert_eq!(current_song_after.song.id, "1");
+        assert!(current_song_after.rated_today);
+        assert_eq!(current_song_after.rating, Some(5));
+        assert_eq!(current_song_after.note.as_deref(), Some("Brilliant track!"));
     }
 
     #[tokio::test]
@@ -269,8 +306,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_listening_history_success_and_filtering() {
-        let app = app();
-        let server = TestServer::new(app);
+        let (server, clock) = server_with_clock();
 
         // Submit ratings for song 1 (Johnny B. Goode) and song 2 (Whole Lotta Love)
         let rating1 = handlers::CreateRatingRequest {
@@ -283,6 +319,7 @@ mod tests {
             .json(&rating1)
             .await
             .assert_status(axum::http::StatusCode::CREATED);
+        next_day(&clock);
 
         let rating2 = handlers::CreateRatingRequest {
             daily_selection_id: "2".to_string(),
@@ -347,8 +384,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_history_artist_and_genre_filters_ignore_ascii_case() {
-        let server = TestServer::new(app());
+        let (server, clock) = server_with_clock();
         rate_current_selection(&server).await;
+        next_day(&clock);
         server
             .post("/api/ratings")
             .json(&handlers::CreateRatingRequest {
@@ -381,7 +419,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_progress_counts_rated_songs() {
-        let server = TestServer::new(app());
+        let (server, clock) = server_with_clock();
 
         let response = server.get("/api/progress").await;
         response.assert_status_ok();
@@ -389,13 +427,14 @@ mod tests {
         assert_eq!(body.len(), 3);
         assert!(body.iter().all(|p| p.listened == 0 && p.total == 1));
 
-        // Songs unlock one at a time, so rating song 3 takes songs 1 and 2 first.
+        // Songs unlock one a day, so rating song 3 takes three days.
         for id in ["1", "2", "3"] {
             server
                 .post("/api/ratings")
                 .json(&serde_json::json!({ "daily_selection_id": id, "rating": 5 }))
                 .await
                 .assert_status(http::StatusCode::CREATED);
+            next_day(&clock);
         }
 
         let body: Vec<progress::EraProgress> = server.get("/api/progress").await.json();
@@ -441,7 +480,7 @@ mod tests {
             .await;
 
         response.assert_status(http::StatusCode::BAD_REQUEST);
-        assert_eq!(response.json::<String>(), "Only today's song can be rated");
+        assert_eq!(response.json::<String>(), handlers::ONLY_TODAYS_SONG);
         let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();
         assert!(history.is_empty());
         let current: store::Song = server.get("/api/daily_selection").await.json();
@@ -465,8 +504,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_submit_rating_again_updates_an_already_rated_song() {
-        let server = TestServer::new(app());
+        let (server, clock) = server_with_clock();
         rate_first_song(&server).await;
+        next_day(&clock);
         // Song 1 is no longer the daily selection, but it keeps its rating.
         let current: store::Song = server.get("/api/daily_selection").await.json();
         assert_eq!(current.id, "2");
@@ -488,13 +528,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_submit_rating_rejects_every_song_once_all_are_rated() {
-        let server = TestServer::new(app());
+        let (server, clock) = server_with_clock();
         for id in ["1", "2", "3"] {
             server
                 .post("/api/ratings")
                 .json(&serde_json::json!({ "daily_selection_id": id, "rating": 3 }))
                 .await
                 .assert_status(http::StatusCode::CREATED);
+            next_day(&clock);
         }
         server
             .get("/api/daily_selection")
@@ -634,7 +675,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_update_rating_does_not_change_daily_selection() {
-        let server = TestServer::new(app());
+        let (server, clock) = server_with_clock();
         let rating_id = rate_first_song(&server).await;
 
         server
@@ -643,6 +684,11 @@ mod tests {
             .await
             .assert_status_ok();
 
+        // Editing shows in today's rated song and does not unlock anything.
+        let current: daily::DailySelection = server.get("/api/daily_selection").await.json();
+        assert_eq!(current.song.id, "1");
+        assert_eq!(current.rating, Some(1));
+        next_day(&clock);
         let current: store::Song = server.get("/api/daily_selection").await.json();
         assert_eq!(current.id, "2");
         let history: Vec<store::HistoryItem> = server.get("/api/history").await.json();

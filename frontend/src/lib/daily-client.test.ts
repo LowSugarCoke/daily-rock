@@ -26,15 +26,65 @@ describe("daily client", () => {
   });
 
   describe("fetchDailySelection", () => {
-    test("returns the song from /api/daily_selection", async () => {
+    test("returns the song from /api/daily_selection, not yet rated", async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ...song,
+          rated_today: false,
+          rating: null,
+          note: null,
+          has_next_song: true,
+        }),
+      } as Response);
+
+      await expect(fetchDailySelection()).resolves.toEqual({
+        ...song,
+        rated_today: false,
+        rating: null,
+        note: null,
+        has_next_song: true,
+      });
+      expect(fetch).toHaveBeenCalledWith("/api/daily_selection");
+    });
+
+    test("returns the rating of a song rated today", async () => {
+      vi.mocked(fetch).mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ...song,
+          rated_today: true,
+          rating: 4,
+          note: "great riff",
+          has_next_song: false,
+        }),
+      } as Response);
+
+      await expect(fetchDailySelection()).resolves.toEqual({
+        ...song,
+        rated_today: true,
+        rating: 4,
+        note: "great riff",
+        has_next_song: false,
+      });
+    });
+
+    test("reads a plain song, from an API without the rating fields, as not yet rated", async () => {
       vi.mocked(fetch).mockResolvedValue({
         ok: true,
         status: 200,
         json: async () => song,
       } as Response);
 
-      await expect(fetchDailySelection()).resolves.toEqual(song);
-      expect(fetch).toHaveBeenCalledWith("/api/daily_selection");
+      await expect(fetchDailySelection()).resolves.toEqual({
+        ...song,
+        rated_today: false,
+        rating: null,
+        note: null,
+        has_next_song: true,
+      });
     });
 
     test("returns null on 404, meaning every song has been rated", async () => {

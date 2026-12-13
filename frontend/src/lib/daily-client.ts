@@ -1,13 +1,25 @@
-import type { Song } from "./types";
+import type { DailySelection } from "./types";
 import { ApiError, apiFetch } from "./api";
 
-// GET /api/daily_selection: the next unrated song. The API answers 404 once
-// every song in the catalog has been rated; that is "all caught up", not an
-// error, so it resolves to null.
-export async function fetchDailySelection(): Promise<Song | null> {
+// GET /api/daily_selection: today's song. Before it is rated, `rated_today` is
+// false and the page shows the rating form. After it is rated, the same song
+// keeps coming back, with its rating, until the next Toronto midnight. The API
+// answers 404 once every song in the catalog was rated on an earlier day; that
+// is "all caught up", not an error, so it resolves to null.
+//
+// A response without the rating fields (an older API) reads as a song that
+// still waits for its rating.
+export async function fetchDailySelection(): Promise<DailySelection | null> {
   try {
     const res = await apiFetch("/api/daily_selection");
-    return res.json();
+    const body = await res.json();
+    return {
+      ...body,
+      rated_today: body.rated_today === true,
+      rating: typeof body.rating === "number" ? body.rating : null,
+      note: typeof body.note === "string" ? body.note : null,
+      has_next_song: body.has_next_song !== false,
+    };
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return null;
     throw err;

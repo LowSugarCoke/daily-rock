@@ -49,6 +49,28 @@ macro_rules! song_detail_columns {
 /// Column list for a `songs s` row, in `D1Song` field order.
 const SONG_COLUMNS: &str = concat!("s.id, ", song_detail_columns!());
 
+/// The newest rating made in `[?1, ?2)` (UTC text, like `CURRENT_TIMESTAMP`), with its
+/// song. The inner join skips a rating whose song is gone. Equal timestamps go to the
+/// higher song number. Run by `frontend/src/daily-unlock.test.ts` on SQLite too.
+const LATEST_RATING_BETWEEN_SQL: &str = concat!(
+    "SELECT r.id AS rating_id, r.daily_selection_id AS song_id, ",
+    song_detail_columns!(),
+    ", r.rating, r.note, r.timestamp \
+     FROM ratings r \
+     JOIN songs s ON r.daily_selection_id = s.id \
+     WHERE r.timestamp >= ?1 AND r.timestamp < ?2 \
+     ORDER BY r.timestamp DESC, CAST(s.id AS INTEGER) DESC \
+     LIMIT 1"
+);
+
+/// Saves a rating, stamped with `?5` (or the database clock when that is NULL). Saving
+/// again for the same song changes the rating and note only, so a song keeps the time it
+/// was first rated: that time is the day it counts as heard.
+const SAVE_RATING_SQL: &str =
+    "INSERT INTO ratings (id, daily_selection_id, rating, note, timestamp) \
+     VALUES (?1, ?2, ?3, ?4, COALESCE(?5, CURRENT_TIMESTAMP)) \
+     ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4";
+
 #[derive(Debug, Deserialize)]
 struct D1RatedId {
     daily_selection_id: String,
@@ -135,10 +157,8 @@ impl SongStore for D1SongStore {
         rating: Rating,
     ) -> Pin<Box<dyn Future<Output = worker::Result<()>> + Send + '_>> {
         Box::pin(SendFuture::new(async move {
-            let statement = self.db.prepare(
-                "INSERT INTO ratings (id, daily_selection_id, rating, note) VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(daily_selection_id) DO UPDATE SET rating=?3, note=?4"
-            );
+            let statement = self.db.prepare(SAVE_RATING_SQL);
+
             // A missing note must bind as NULL: `Option::None` converts to JS
             // `undefined`, which D1 rejects (D1_TYPE_ERROR, a 500 for the app's
             // `note: null`).
@@ -147,7 +167,8 @@ impl SongStore for D1SongStore {
                 rating.id.into(),
                 rating.daily_selection_id.into(),
                 rating.rating.into(),
-                rating.note.map_or(null, Into::into),
+                rating.note.map_or(null.clone(), Into::into),
+                rating.timestamp.map_or(null, Into::into),
             ])?;
             statement.run().await?;
             Ok(())
@@ -206,6 +227,21 @@ impl SongStore for D1SongStore {
             let d1_items: Vec<D1HistoryItem> = d1_result.results()?;
 
             Ok(d1_items.into_iter().map(HistoryItem::from).collect())
+        }))
+    }
+
+    fn get_latest_rating_between(
+        &self,
+        from: String,
+        to: String,
+    ) -> Pin<Box<dyn Future<Output = worker::Result<Option<HistoryItem>>> + Send + '_>> {
+        Box::pin(SendFuture::new(async move {
+            let statement = self.db.prepare(LATEST_RATING_BETWEEN_SQL);
+            let statement = statement.bind(&[from.into(), to.into()])?;
+            Ok(statement
+                .first::<D1HistoryItem>(None)
+                .await?
+                .map(HistoryItem::from))
         }))
     }
 

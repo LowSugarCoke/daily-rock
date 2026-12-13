@@ -1,7 +1,8 @@
 use crate::errors::AppError;
+use crate::rating::RateCheck;
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -36,14 +37,20 @@ pub async fn greet(Query(query): Query<GreetQuery>) -> impl IntoResponse {
 
 pub async fn get_current_daily_selection(
     State(state): State<crate::AppState>,
-) -> Result<Json<crate::store::Song>, AppError> {
-    let song = state
-        .song_store
-        .get_daily_selection()
+) -> Result<impl IntoResponse, AppError> {
+    let selection = crate::daily::current(state.song_store.as_ref(), state.clock.as_ref())
         .await?
         .ok_or_else(|| AppError::NotFound("No song found".to_string()))?;
-    Ok(Json(song))
+    // The answer changes at every Toronto midnight, and as soon as a rating is saved,
+    // so no cache may hold on to it.
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(selection)))
 }
+
+/// The message for a song that is not the one to rate.
+pub const ONLY_TODAYS_SONG: &str = "Only today's song can be rated";
+/// The message for a new song when today's song is already rated.
+pub const ALREADY_RATED_TODAY: &str =
+    "Today's song is already rated. The next song unlocks tomorrow.";
 
 /// Longest accepted song or rating id, in bytes.
 const MAX_ID_LEN: usize = 64;
@@ -100,10 +107,20 @@ pub async fn submit_rating(
     if let Some(ref note) = payload.note {
         validate_note(note)?;
     }
-    if !crate::rating::can_rate(state.song_store.as_ref(), &payload.daily_selection_id).await? {
-        return Err(AppError::BadRequest(
-            "Only today's song can be rated".to_string(),
-        ));
+    match crate::rating::can_rate(
+        state.song_store.as_ref(),
+        state.clock.as_ref(),
+        &payload.daily_selection_id,
+    )
+    .await?
+    {
+        RateCheck::Allowed => {}
+        RateCheck::AlreadyRatedToday => {
+            return Err(AppError::BadRequest(ALREADY_RATED_TODAY.to_string()));
+        }
+        RateCheck::NotTodaysSong => {
+            return Err(AppError::BadRequest(ONLY_TODAYS_SONG.to_string()));
+        }
     }
 
     let rating = crate::store::Rating {
@@ -111,7 +128,9 @@ pub async fn submit_rating(
         daily_selection_id: payload.daily_selection_id,
         rating: payload.rating,
         note: payload.note,
-        timestamp: None,
+        // Stamped by the app's clock, not the database's, so the day a song counts as heard
+        // and the day it is checked against come from the same `now` (and tests can move it).
+        timestamp: Some(crate::local_day::format_timestamp(state.clock.now_unix())),
     };
 
     state.song_store.save_rating(rating).await?;
