@@ -146,7 +146,7 @@ test.describe("Ratings API (D1)", () => {
     const current = await getDailySelection(request);
     const rated = new Set((await getHistory(request)).map((i) => i.song_id));
     // The last songs of the catalog are far in the future of a local database.
-    const futureId = ["87", "86", "85", "84"].find(
+    const futureId = ["100", "99", "98", "97"].find(
       (id) => id !== current.id && !rated.has(id)
     );
     test.skip(!futureId, "no unrated future song to try");

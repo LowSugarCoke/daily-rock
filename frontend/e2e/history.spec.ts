@@ -61,7 +61,9 @@ test.describe("History", () => {
     const response = await page.goto(`/history/entry?id=${first.rating_id}`);
     expect(response?.status()).toBe(200);
     await expect(page.getByText("Your rating")).toBeVisible();
-    await expect(page.getByText(first.title)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: first.title, exact: true })
+    ).toBeVisible();
   });
 
   test("an unknown id says the song is not in your history", async ({

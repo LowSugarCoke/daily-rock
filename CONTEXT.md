@@ -8,8 +8,12 @@ Systematically listening to rock music, one song a day. Tracking history, rating
 A specific musical track of the rock genre, characterized by its title, artist, album, release year, and genre details.
 _Avoid_: Track, record, music piece
 
+**Catalog**:
+The fixed list of 100 songs the app plays through: VH1's "100 Greatest Rock & Roll Songs" (2000), in chronological order of release (ties in VH1 rank order). It includes soul and R&B entries as voted. See `docs/catalog/vh1-100.md` and ADR 0008.
+_Avoid_: Playlist, song list, library
+
 **Daily Selection**:
-The specific song assigned to a particular calendar day for listening and rating.
+The first song in the Catalog that has not been rated yet, assigned to the current day for listening and rating.
 _Avoid_: Today's song, featured song, daily pick
 
 **Rating**:
