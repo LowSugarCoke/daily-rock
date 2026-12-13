@@ -136,29 +136,6 @@ describe("useDailySelection", () => {
     expect(result.current.state.error).toBe("offline");
   });
 
-  test("reload() goes back to loading and fetches the next song", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => song,
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ ...song, id: "2", title: "Next" }),
-      } as Response);
-
-    const { result } = renderHook(() => useDailySelection());
-    await waitFor(() => expect(result.current.state.status).toBe("ready"));
-
-    act(() => result.current.reload());
-    expect(result.current.state.status).toBe("loading");
-
-    await waitFor(() => expect(result.current.state.song?.id).toBe("2"));
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
   test("holds when the next song unlocks", async () => {
     vi.mocked(fetch).mockResolvedValue(
       rated(4, null, true, "2026-12-13T05:00:00Z")
@@ -240,13 +217,13 @@ describe("useDailySelection", () => {
     expect(result.current.state.error).toBe(SESSION_EXPIRED_MESSAGE);
   });
 
-  test("a refresh that was overtaken by reload() does not change the state", async () => {
-    let resolveRefresh: (value: Response) => void = () => {};
+  test("a refresh that was overtaken by a newer one does not change the state", async () => {
+    let resolveOld: (value: Response) => void = () => {};
     vi.mocked(fetch)
       .mockResolvedValueOnce(unrated())
       .mockReturnValueOnce(
         new Promise<Response>((resolve) => {
-          resolveRefresh = resolve;
+          resolveOld = resolve;
         })
       )
       .mockResolvedValueOnce(unrated({ id: "2", title: "Next" }));
@@ -254,14 +231,13 @@ describe("useDailySelection", () => {
     await waitFor(() => expect(result.current.state.status).toBe("ready"));
 
     act(() => result.current.refresh());
-    act(() => result.current.reload());
+    act(() => result.current.refresh());
     await waitFor(() => expect(result.current.state.song?.id).toBe("2"));
-    await act(async () => resolveRefresh(rated(5, null)));
+    await act(async () => resolveOld(rated(5, null)));
 
     expect(result.current.state.song?.id).toBe("2");
     expect(result.current.state.ratedToday).toBeNull();
   });
-
   test("refresh() keeps what is on screen when the request fails", async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(rated(4, null))
@@ -421,6 +397,90 @@ describe("useDailySelection", () => {
       await waitFor(() => expect(result.current.state.song?.id).toBe("2"));
     });
 
+    test("a timer that fires while the tab is hidden asks nothing, and the tab coming back does", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(new Date("2026-12-12T20:00:00Z"));
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(rated(4, null, true, "2026-12-12T20:01:00Z"))
+        .mockResolvedValueOnce(unrated({ id: "2", title: "Next" }));
+      const { result } = renderHook(() => useDailySelection());
+      await waitFor(() =>
+        expect(result.current.state.ratedToday).not.toBeNull()
+      );
+      const visibility = vi
+        .spyOn(document, "visibilityState", "get")
+        .mockReturnValue("hidden");
+
+      // Past the unlock moment, with the tab in the background: no request.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60 * 1000 + UNLOCK_GRACE_MS + 1000);
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // Back in view: the new day's song is fetched.
+      visibility.mockReturnValue("visible");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await waitFor(() => expect(result.current.state.song?.id).toBe("2"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    test("leaves no timer or listener behind once unmounted", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(new Date("2026-12-12T20:00:00Z"));
+      vi.mocked(fetch).mockResolvedValue(
+        rated(4, null, true, "2026-12-13T05:00:00Z")
+      );
+      const added = vi.spyOn(document, "addEventListener");
+      const removed = vi.spyOn(document, "removeEventListener");
+      const { result, unmount } = renderHook(() => useDailySelection());
+      await waitFor(() =>
+        expect(result.current.state.ratedToday).not.toBeNull()
+      );
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      expect(vi.getTimerCount()).toBe(1);
+      const listener = added.mock.calls.find(
+        ([type]) => type === "visibilitychange"
+      )?.[1];
+      expect(listener).toBeDefined();
+
+      unmount();
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(removed).toHaveBeenCalledWith("visibilitychange", listener);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    test("a refresh still in flight when the page unmounts changes and warns about nothing", async () => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      let resolveRefresh: (value: Response) => void = () => {};
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(rated(4, null))
+        .mockReturnValueOnce(
+          new Promise<Response>((resolve) => {
+            resolveRefresh = resolve;
+          })
+        );
+      const { result, unmount } = renderHook(() => useDailySelection());
+      await waitFor(() =>
+        expect(result.current.state.ratedToday).not.toBeNull()
+      );
+      const before = result.current.state;
+      act(() => result.current.refresh());
+
+      unmount();
+      await act(async () =>
+        resolveRefresh(unrated({ id: "2", title: "Next" }))
+      );
+
+      expect(result.current.state).toBe(before);
+      expect(errors).not.toHaveBeenCalled();
+    });
     test("does not poll while the song still waits for its rating", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       vi.mocked(fetch).mockResolvedValue(unrated());

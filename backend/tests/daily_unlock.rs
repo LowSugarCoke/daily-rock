@@ -6,6 +6,7 @@ use backend::access::mode::AccessMode;
 use backend::app_with_store_and_clock;
 use backend::clock::TestClock;
 use backend::daily::DailySelection;
+use backend::errors::{ALREADY_RATED_TODAY_CODE, ERROR_CODE_HEADER};
 use backend::handlers::{ALREADY_RATED_TODAY, ONLY_TODAYS_SONG};
 use backend::local_day::toronto_time;
 use backend::store::{format_timestamp, HistoryItem, InMemorySongStore, Rating};
@@ -115,6 +116,11 @@ async fn a_second_new_song_cannot_be_rated_on_the_same_day() {
         let response = rate(&server, song_id, 5).await;
         response.assert_status(StatusCode::BAD_REQUEST);
         assert_eq!(response.json::<String>(), ALREADY_RATED_TODAY);
+        // The page reacts to this code, not to the wording of the message.
+        assert_eq!(
+            response.headers()[ERROR_CODE_HEADER],
+            ALREADY_RATED_TODAY_CODE
+        );
     }
     assert_eq!(history(&server).await.len(), 1);
 }
@@ -295,6 +301,8 @@ async fn a_future_song_is_rejected_before_and_after_todays_rating() {
     let response = rate(&server, "3", 5).await;
     response.assert_status(StatusCode::BAD_REQUEST);
     assert_eq!(response.json::<String>(), ONLY_TODAYS_SONG);
+    // Not the already-rated refusal, so the page keeps its form and shows the message.
+    assert!(response.headers().get(ERROR_CODE_HEADER).is_none());
     assert!(history(&server).await.is_empty());
     assert_eq!(today(&server).await.song.id, "1");
 

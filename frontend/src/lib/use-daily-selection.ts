@@ -30,8 +30,6 @@ export type DailyState =
 
 export interface DailySelection {
   state: DailyState;
-  // Shows the loading state and fetches today's selection again.
-  reload: () => void;
   // Fetches today's selection again without a loading state, and keeps what is
   // on screen if that fails (an expired sign-in is still shown, as on load).
   refresh: () => void;
@@ -136,11 +134,6 @@ export function useDailySelection(): DailySelection {
     };
   }, [load]);
 
-  const reload = useCallback(() => {
-    setState(LOADING);
-    load({ silent: false });
-  }, [load]);
-
   const refresh = useCallback(() => load({ silent: true }), [load]);
 
   const markRated = useCallback((rating: number, note: string | null) => {
@@ -198,5 +191,5 @@ export function useDailySelection(): DailySelection {
     };
   }, [rated, unlocksAt, refresh]);
 
-  return { state, reload, refresh, markRated };
+  return { state, refresh, markRated };
 }
