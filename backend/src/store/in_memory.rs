@@ -1,4 +1,4 @@
-use super::models::{HistoryItem, HistoryQuery, Rating, Song};
+use super::models::{HistoryItem, HistoryQuery, Rating, Song, SongDetails};
 use super::timestamp::format_timestamp;
 use super::SongStore;
 use crate::local_day::LocalDay;
@@ -19,45 +19,51 @@ impl InMemorySongStore {
             songs: vec![
                 Song {
                     id: "1".to_string(),
-                    title: "Johnny B. Goode".to_string(),
-                    artist: "Chuck Berry".to_string(),
-                    era: "1950s".to_string(),
-                    genre_tags: vec!["Rock 'n' Roll".to_string()],
-                    youtube_id: "T38v3-SSGcM".to_string(),
-                    album: "Berry Is On Top".to_string(),
-                    year: 1958,
-                    cover_url:
-                        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/berry/600x600bb.jpg"
-                            .to_string(),
-                    cover_color: "#eda273".to_string(),
+                    details: SongDetails {
+                        title: "Johnny B. Goode".to_string(),
+                        artist: "Chuck Berry".to_string(),
+                        era: "1950s".to_string(),
+                        genre_tags: vec!["Rock 'n' Roll".to_string()],
+                        youtube_id: "T38v3-SSGcM".to_string(),
+                        album: "Berry Is On Top".to_string(),
+                        year: 1958,
+                        cover_url:
+                            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/berry/600x600bb.jpg"
+                                .to_string(),
+                        cover_color: "#eda273".to_string(),
+                    },
                 },
                 Song {
                     id: "2".to_string(),
-                    title: "Whole Lotta Love".to_string(),
-                    artist: "Led Zeppelin".to_string(),
-                    era: "1960s".to_string(),
-                    genre_tags: vec!["Hard Rock".to_string(), "Classic Rock".to_string()],
-                    youtube_id: "HQmmM_vIi4I".to_string(),
-                    album: "Led Zeppelin II".to_string(),
-                    year: 1969,
-                    cover_url:
-                        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/zep2/600x600bb.jpg"
-                            .to_string(),
-                    cover_color: "#b28470".to_string(),
+                    details: SongDetails {
+                        title: "Whole Lotta Love".to_string(),
+                        artist: "Led Zeppelin".to_string(),
+                        era: "1960s".to_string(),
+                        genre_tags: vec!["Hard Rock".to_string(), "Classic Rock".to_string()],
+                        youtube_id: "HQmmM_vIi4I".to_string(),
+                        album: "Led Zeppelin II".to_string(),
+                        year: 1969,
+                        cover_url:
+                            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/zep2/600x600bb.jpg"
+                                .to_string(),
+                        cover_color: "#b28470".to_string(),
+                    },
                 },
                 Song {
                     id: "3".to_string(),
-                    title: "Bohemian Rhapsody".to_string(),
-                    artist: "Queen".to_string(),
-                    era: "1970s".to_string(),
-                    genre_tags: vec!["Progressive Rock".to_string(), "Glam Rock".to_string()],
-                    youtube_id: "fJ9rUzIMcZQ".to_string(),
-                    album: "A Night At the Opera".to_string(),
-                    year: 1975,
-                    cover_url:
-                        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/queen/600x600bb.jpg"
-                            .to_string(),
-                    cover_color: "#a77266".to_string(),
+                    details: SongDetails {
+                        title: "Bohemian Rhapsody".to_string(),
+                        artist: "Queen".to_string(),
+                        era: "1970s".to_string(),
+                        genre_tags: vec!["Progressive Rock".to_string(), "Glam Rock".to_string()],
+                        youtube_id: "fJ9rUzIMcZQ".to_string(),
+                        album: "A Night At the Opera".to_string(),
+                        year: 1975,
+                        cover_url:
+                            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/queen/600x600bb.jpg"
+                                .to_string(),
+                        cover_color: "#a77266".to_string(),
+                    },
                 },
             ],
             ratings: std::sync::Mutex::new(Vec::new()),
@@ -145,15 +151,7 @@ impl SongStore for InMemorySongStore {
                     items.push(HistoryItem {
                         rating_id: r.id.clone(),
                         song_id: song.id.clone(),
-                        title: song.title.clone(),
-                        artist: song.artist.clone(),
-                        era: song.era.clone(),
-                        genre_tags: song.genre_tags.clone(),
-                        youtube_id: song.youtube_id.clone(),
-                        album: song.album.clone(),
-                        year: song.year,
-                        cover_url: song.cover_url.clone(),
-                        cover_color: song.cover_color.clone(),
+                        details: song.details.clone(),
                         rating: r.rating,
                         note: r.note.clone(),
                         timestamp: r
@@ -191,15 +189,7 @@ impl SongStore for InMemorySongStore {
             Ok(latest.map(|(timestamp, _, r, song)| HistoryItem {
                 rating_id: r.id.clone(),
                 song_id: song.id.clone(),
-                title: song.title.clone(),
-                artist: song.artist.clone(),
-                era: song.era.clone(),
-                genre_tags: song.genre_tags.clone(),
-                youtube_id: song.youtube_id.clone(),
-                album: song.album.clone(),
-                year: song.year,
-                cover_url: song.cover_url.clone(),
-                cover_color: song.cover_color.clone(),
+                details: song.details.clone(),
                 rating: r.rating,
                 note: r.note.clone(),
                 timestamp: timestamp.to_string(),

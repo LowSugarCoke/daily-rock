@@ -52,20 +52,22 @@ pub async fn load_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{FailingStore, InMemorySongStore, Rating, StoreOp};
+    use crate::store::{FailingStore, InMemorySongStore, Rating, SongDetails, StoreOp};
 
     fn song(id: &str, era: &str) -> Song {
         Song {
             id: id.to_string(),
-            title: format!("Song {id}"),
-            artist: "Artist".to_string(),
-            era: era.to_string(),
-            genre_tags: vec![],
-            youtube_id: "xxxxxxxxxxx".to_string(),
-            album: "Album".to_string(),
-            year: 1970,
-            cover_url: String::new(),
-            cover_color: "#000000".to_string(),
+            details: SongDetails {
+                title: format!("Song {id}"),
+                artist: "Artist".to_string(),
+                era: era.to_string(),
+                genre_tags: vec![],
+                youtube_id: "xxxxxxxxxxx".to_string(),
+                album: "Album".to_string(),
+                year: 1970,
+                cover_url: String::new(),
+                cover_color: "#000000".to_string(),
+            },
         }
     }
 

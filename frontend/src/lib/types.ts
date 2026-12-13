@@ -1,5 +1,6 @@
-export interface Song {
-  id: string;
+// Everything about a song except its id: the one list of song fields. `Song`
+// adds `id`, and `HistoryItem` adds `song_id` (the backend's `SongDetails`).
+export interface SongDetails {
   title: string;
   artist: string;
   era: string;
@@ -9,6 +10,10 @@ export interface Song {
   year: number;
   cover_url: string;
   cover_color: string;
+}
+
+export interface Song extends SongDetails {
+  id: string;
 }
 
 // GET /api/daily_selection: today's song plus where today's listen stands. One
@@ -28,7 +33,7 @@ export interface DailySelection extends Song {
 
 // One rated song from /api/history: the song's fields (keyed by `song_id`
 // instead of `id`) plus the rating and note left on it.
-export interface HistoryItem extends Omit<Song, "id"> {
+export interface HistoryItem extends SongDetails {
   rating_id: string;
   song_id: string;
   rating: number;
