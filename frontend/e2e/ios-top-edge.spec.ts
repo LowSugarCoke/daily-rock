@@ -54,13 +54,13 @@ const measure = (page: Page): Promise<TopEdge> =>
     };
   });
 
-// Give every page enough height to scroll, even the short 404 page.
+// Give every page enough height to scroll, even the short 404 page. A style rule
+// (not an appended element) so React hydration can't remove it: the spacer lives
+// inside the shell because a sticky header only sticks within its own parent.
 const makeScrollable = (page: Page) =>
-  page.evaluate(() => {
-    const spacer = document.createElement("div");
-    spacer.style.cssText = "height:3000px;flex:none";
-    // Inside the shell: the sticky header only sticks within its own parent.
-    document.querySelector("header + div")!.appendChild(spacer);
+  page.addStyleTag({
+    content:
+      'header + div::after{content:"";display:block;flex:none;height:3000px}',
   });
 
 const expectTopEdge = (edge: TopEdge, label: string) => {

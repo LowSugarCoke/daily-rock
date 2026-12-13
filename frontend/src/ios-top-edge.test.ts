@@ -29,10 +29,16 @@ describe("iOS top-edge header", () => {
     expect(header[0]).not.toMatch(/max-width/);
   });
 
-  test("its background is the opaque page background and fades with it", () => {
+  test("its background is the opaque page background and changes with it", () => {
     expect(header[0]).toMatch(/background-color:\s*var\(--bg\)/);
-    // html and body animate background-color over 400ms when the cover tint changes.
-    expect(header[0]).toMatch(/transition:\s*background-color 400ms ease/);
+    // The visible page background is body's (it covers html's), and body has no
+    // transition, so the header must not have one either or it would lag behind
+    // body when the cover tint changes. (html's transition is hidden under body.)
+    const globals = read("app/globals.css");
+    const bodyRules = globals.match(/(^|\})\s*body\s*\{[^}]*\}/g) ?? [];
+    expect(bodyRules.length).toBeGreaterThan(0);
+    expect(bodyRules.join("\n")).not.toMatch(/transition/);
+    expect(header[0]).not.toMatch(/transition/);
   });
 
   test("--bg itself is opaque", () => {
@@ -70,20 +76,23 @@ describe("iOS top-edge header", () => {
       expect(r).not.toMatch(/overflow(-x|-y)?:\s*(hidden|auto|scroll)/);
     expect(bodyRules.join("\n")).toMatch(/overflow-x:\s*clip/);
   });
+
   test("no page or component stylesheet adds another fixed/sticky box", () => {
+    // Only the .header rule in AppShell.module.css may be fixed/sticky; any other
+    // rule (a modal overlay, a toast, .bar...) could win WebKit's hit test.
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
         const rel = join(dir, e.name);
         if (e.isDirectory()) walk(rel);
-        else if (
-          e.name.endsWith(".css") &&
-          /position:\s*(fixed|sticky)/.test(read(rel))
-        )
-          hits.push(rel);
+        else if (e.name.endsWith(".css")) {
+          for (const m of read(rel).matchAll(/([^{}]+)\{([^{}]*)\}/g))
+            if (/position:\s*(fixed|sticky)/.test(m[2]))
+              hits.push(`${rel.replaceAll("\\", "/")}: ${m[1].trim()}`);
+        }
       }
     };
     walk(".");
-    expect(hits).toEqual([join("components", "AppShell.module.css")]);
+    expect(hits).toEqual(["components/AppShell.module.css: .header"]);
   });
 });
