@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import styles from "./page.module.css";
 import type { HistoryItem } from "@/lib/types";
 import { useHistory, useRefreshOnMount } from "@/lib/history-context";
@@ -11,13 +12,26 @@ import SongSpread from "@/components/SongSpread";
 import { HandwrittenText, NoteCard, RatingScale } from "@/components/Diary";
 
 // One past entry from the listening history: the song to play again, plus
-// the rating and note you left that day.
+// the rating and note you left that day. It lives at /history/entry?id=<ratingId>
+// because a static export cannot prerender a dynamic /history/[ratingId] route.
 export default function HistoryEntryPage() {
-  const { ratingId } = useParams<{ ratingId: string }>();
+  // useSearchParams opts the page out of prerendering unless a Suspense
+  // boundary is above it, which a static export requires.
+  return (
+    <Suspense fallback={<EntryShell status="Loading this entry..." />}>
+      <HistoryEntry />
+    </Suspense>
+  );
+}
+
+function HistoryEntry() {
+  const ratingId = useSearchParams().get("id");
   const { items, loading, error } = useHistory();
   useRefreshOnMount();
 
-  const item = items.find((i) => i.rating_id === ratingId) ?? null;
+  const item = ratingId
+    ? (items.find((i) => i.rating_id === ratingId) ?? null)
+    : null;
   const missing = !loading && !error && !item;
   useCoverTheme(item?.cover_color);
 
@@ -55,6 +69,20 @@ export default function HistoryEntryPage() {
             </section>
           </SongSpread>
         )}
+      </main>
+    </div>
+  );
+}
+
+// The page frame shown while the query string is being read.
+function EntryShell({ status }: { status: string }) {
+  return (
+    <div className={styles.page}>
+      <main className={styles.main}>
+        <Link href="/history" className={styles.back}>
+          &larr; Back to History
+        </Link>
+        <p className={styles.status}>{status}</p>
       </main>
     </div>
   );

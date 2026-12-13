@@ -336,7 +336,20 @@ describe("HistoryPage", () => {
     const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
     expect(within(row).getByRole("link")).toHaveAttribute(
       "href",
-      "/history/r3"
+      "/history/entry?id=r3"
+    );
+  });
+
+  test("encodes special characters in the entry id", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      okResponse([{ ...mockHistory[0], rating_id: "a&b c" }])
+    );
+    renderPage();
+
+    const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
+    expect(within(row).getByRole("link")).toHaveAttribute(
+      "href",
+      "/history/entry?id=a%26b%20c"
     );
   });
 });

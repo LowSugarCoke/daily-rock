@@ -12,6 +12,7 @@ import {
   useRefreshOnMount,
 } from "./history-context";
 import { mockHistory } from "@/test/history-fixture";
+import { SESSION_EXPIRED_MESSAGE, SessionExpiredError } from "./api";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <HistoryProvider>{children}</HistoryProvider>
@@ -117,6 +118,36 @@ describe("HistoryProvider", () => {
     expect(result.current.error).toBeNull();
   });
 
+  test("a refresh that finds the sign-in expired shows it instead of hiding it", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(respondWith(mockHistory));
+    const { result } = renderHook(() => useHistory(), { wrapper });
+    await waitFor(() => expect(result.current.items).toHaveLength(3));
+
+    vi.mocked(fetch).mockRejectedValueOnce(new SessionExpiredError());
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.error).toBe(SESSION_EXPIRED_MESSAGE);
+    expect(result.current.items).toHaveLength(3);
+  });
+
+  test("a later successful refresh clears the expired-sign-in error", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(respondWith(mockHistory));
+    const { result } = renderHook(() => useHistory(), { wrapper });
+    await waitFor(() => expect(result.current.items).toHaveLength(3));
+    vi.mocked(fetch).mockRejectedValueOnce(new SessionExpiredError());
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    vi.mocked(fetch).mockResolvedValueOnce(respondWith(mockHistory));
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.error).toBeNull();
+  });
   test("an older response never overwrites a newer one", async () => {
     let resolveFirst: (r: Response) => void = () => {};
     vi.mocked(fetch)

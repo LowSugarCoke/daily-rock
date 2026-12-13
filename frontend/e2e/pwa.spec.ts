@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-// The service worker is only registered in production builds (`next start`),
-// which is what CI serves on :3001. Local runs use `next dev`, where it is
-// intentionally absent.
+// The service worker is only registered in production builds, which is what CI
+// serves (the static export, from the Worker). Local runs use `next dev`, where
+// it is intentionally absent.
 test.describe("PWA", () => {
   test.skip(
     !process.env.CI,
@@ -100,5 +100,50 @@ test.describe("PWA", () => {
     expect(
       cachedUrls.filter((u) => new URL(u).pathname.startsWith("/api"))
     ).toEqual([]);
+  });
+
+  test("keeps a history entry page once it has been opened", async ({
+    page,
+    context,
+  }) => {
+    // The entry is one static page; its URL (query included) is the cache key.
+    const entry = "/history/entry?id=r_pwa_spec";
+
+    await page.goto("/");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await page.reload();
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true);
+
+    // Opened while online: the worker answers (network-first) and stores it.
+    await page.goto(entry);
+    await expect(
+      page.getByRole("link", { name: /Back to History/ })
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const paths: string[] = [];
+          for (const name of await caches.keys()) {
+            for (const r of await (await caches.open(name)).keys()) {
+              const url = new URL(r.url);
+              paths.push(url.pathname + url.search);
+            }
+          }
+          return paths;
+        })
+      )
+      .toContain(entry);
+
+    // Offline: the page shell still opens from the cache.
+    await context.setOffline(true);
+    await page.goto(entry);
+    await expect(
+      page.getByRole("link", { name: /Back to History/ })
+    ).toBeVisible();
+    await context.setOffline(false);
   });
 });

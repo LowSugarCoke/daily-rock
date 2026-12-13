@@ -215,7 +215,7 @@ export default function HistoryPage() {
                   return (
                     <li key={item.rating_id} className={styles.entry}>
                       <Link
-                        href={`/history/${item.rating_id}`}
+                        href={`/history/entry?id=${encodeURIComponent(item.rating_id)}`}
                         className={styles.entryLink}
                       >
                         <span className={styles.taped}>

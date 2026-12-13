@@ -209,6 +209,20 @@ describe("Home Component", () => {
     expect(screen.getByText(/HTTP error! status: 500/i)).toBeInTheDocument();
   });
 
+  test("tells you to reload when the Access sign-in has expired", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    vi.mocked(fetch)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ type: "opaqueredirect", status: 0 } as Response);
+
+    render(<Home />);
+
+    expect(
+      await screen.findByText(/sign-in has expired.*reload the page/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
   test("renders rating form when a song is successfully loaded", async () => {
     vi.mocked(fetch).mockResolvedValue({
       ok: true,

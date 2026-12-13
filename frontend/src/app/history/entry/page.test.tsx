@@ -12,9 +12,12 @@ function renderPage() {
   );
 }
 
-let mockRatingId = "r3";
+// The entry is addressed as /history/entry?id=<ratingId> (a static export has no
+// dynamic route segments), so the id comes from the query string.
+let mockRatingId: string | null = "r3";
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ ratingId: mockRatingId }),
+  useSearchParams: () =>
+    new URLSearchParams(mockRatingId === null ? "" : { id: mockRatingId }),
 }));
 
 describe("HistoryEntryPage", () => {
@@ -75,6 +78,24 @@ describe("HistoryEntryPage", () => {
 
   test("says so when the entry is not in your history", async () => {
     mockRatingId = "missing";
+    renderPage();
+
+    expect(
+      await screen.findByText("This song isn't in your history.")
+    ).toBeInTheDocument();
+  });
+
+  test("says so when the link has no id", async () => {
+    mockRatingId = null;
+    renderPage();
+
+    expect(
+      await screen.findByText("This song isn't in your history.")
+    ).toBeInTheDocument();
+  });
+
+  test("says so when the link has an empty id", async () => {
+    mockRatingId = "";
     renderPage();
 
     expect(
