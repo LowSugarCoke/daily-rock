@@ -1,4 +1,4 @@
-use super::models::{HistoryItem, HistoryQuery, Rating, Song};
+use super::models::{HistoryItem, HistoryQuery, Rating, Song, SongDetails};
 use super::timestamp::format_timestamp;
 use super::SongStore;
 use crate::local_day::LocalDay;
@@ -8,9 +8,11 @@ use std::future::Future;
 use std::pin::Pin;
 use worker::send::SendFuture;
 
+/// The song columns of a D1 row, as `SongDetails` but with the genre tags still the JSON
+/// text stored in the column. `D1Song` and `D1HistoryItem` both flatten it, so a D1 row
+/// has the same flat shape as before: `serde_wasm_bindgen` reads the row as a map.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct D1Song {
-    pub id: String,
+pub struct D1SongDetails {
     pub title: String,
     pub artist: String,
     pub era: String,
@@ -23,25 +25,26 @@ pub struct D1Song {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct D1Song {
+    pub id: String,
+    #[serde(flatten)]
+    pub details: D1SongDetails,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct D1HistoryItem {
     pub rating_id: String,
     pub song_id: String,
-    pub title: String,
-    pub artist: String,
-    pub era: String,
-    pub genre_tags: String, // stored as JSON array string
-    pub youtube_id: String,
-    pub album: String,
-    pub year: u16,
-    pub cover_url: String,
-    pub cover_color: String,
+    #[serde(flatten)]
+    pub details: D1SongDetails,
     pub rating: u8,
     pub note: Option<String>,
     pub timestamp: String,
 }
 
 /// The song columns shared by every query that returns a song, after `s.id`. D1 rows
-/// deserialize into `D1Song` and `D1HistoryItem`, so these names must match their fields.
+/// deserialize into `D1Song` and `D1HistoryItem`, so these names must match the fields of
+/// `D1SongDetails` (checked by a test below).
 macro_rules! song_detail_columns {
     () => {
         "s.title, s.artist, s.era, s.genre_tags, s.youtube_id, s.album, s.year, s.cover_url, s.cover_color"
@@ -73,19 +76,27 @@ fn parse_genre_tags(genre_tags: &str) -> Vec<String> {
     serde_json::from_str(genre_tags).unwrap_or_default()
 }
 
+impl From<D1SongDetails> for SongDetails {
+    fn from(details: D1SongDetails) -> Self {
+        Self {
+            title: details.title,
+            artist: details.artist,
+            era: details.era,
+            genre_tags: parse_genre_tags(&details.genre_tags),
+            youtube_id: details.youtube_id,
+            album: details.album,
+            year: details.year,
+            cover_url: details.cover_url,
+            cover_color: details.cover_color,
+        }
+    }
+}
+
 impl From<D1Song> for Song {
     fn from(song: D1Song) -> Self {
         Self {
             id: song.id,
-            title: song.title,
-            artist: song.artist,
-            era: song.era,
-            genre_tags: parse_genre_tags(&song.genre_tags),
-            youtube_id: song.youtube_id,
-            album: song.album,
-            year: song.year,
-            cover_url: song.cover_url,
-            cover_color: song.cover_color,
+            details: song.details.into(),
         }
     }
 }
@@ -95,15 +106,7 @@ impl From<D1HistoryItem> for HistoryItem {
         Self {
             rating_id: item.rating_id,
             song_id: item.song_id,
-            title: item.title,
-            artist: item.artist,
-            era: item.era,
-            genre_tags: parse_genre_tags(&item.genre_tags),
-            youtube_id: item.youtube_id,
-            album: item.album,
-            year: item.year,
-            cover_url: item.cover_url,
-            cover_color: item.cover_color,
+            details: item.details.into(),
             rating: item.rating,
             note: item.note,
             timestamp: item.timestamp,
@@ -305,6 +308,12 @@ mod tests {
     fn d1_song(genre_tags: &str) -> D1Song {
         D1Song {
             id: "7".to_string(),
+            details: d1_song_details(genre_tags),
+        }
+    }
+
+    fn d1_song_details(genre_tags: &str) -> D1SongDetails {
+        D1SongDetails {
             title: "Title".to_string(),
             artist: "Artist".to_string(),
             era: "1970s".to_string(),
@@ -315,6 +324,46 @@ mod tests {
             cover_url: "https://example.com/c.jpg".to_string(),
             cover_color: "#000000".to_string(),
         }
+    }
+
+    /// The JSON keys of a serialized struct, in field order.
+    fn field_names<T: Serialize>(value: &T) -> Vec<String> {
+        serde_json::to_value(value)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn d1_song_details_has_the_fields_of_song_details() {
+        // `From<D1SongDetails>` fails to compile on a missing field; this also catches a
+        // renamed one, which would only fail when a D1 row is read.
+        let song = Song::from(d1_song("[]"));
+        let mut d1_fields = field_names(&d1_song_details("[]"));
+        let mut song_fields = field_names(&song.details);
+        d1_fields.sort();
+        song_fields.sort();
+        assert_eq!(d1_fields, song_fields);
+    }
+
+    #[test]
+    fn song_detail_columns_are_the_fields_of_d1_song_details() {
+        let mut columns: Vec<String> = song_detail_columns!()
+            .split(", ")
+            .map(|column| {
+                column
+                    .strip_prefix("s.")
+                    .expect("a songs column")
+                    .to_string()
+            })
+            .collect();
+        columns.sort();
+        let mut fields = field_names(&d1_song_details("[]"));
+        fields.sort();
+        assert_eq!(columns, fields);
     }
 
     #[test]
@@ -357,15 +406,7 @@ mod tests {
         let item = HistoryItem::from(D1HistoryItem {
             rating_id: "r1".to_string(),
             song_id: "7".to_string(),
-            title: "Title".to_string(),
-            artist: "Artist".to_string(),
-            era: "1970s".to_string(),
-            genre_tags: r#"["Glam Rock","Pop"]"#.to_string(),
-            youtube_id: "yt".to_string(),
-            album: "Album".to_string(),
-            year: 1975,
-            cover_url: "https://example.com/c.jpg".to_string(),
-            cover_color: "#000000".to_string(),
+            details: d1_song_details(r#"["Glam Rock","Pop"]"#),
             rating: 4,
             note: Some("Nice".to_string()),
             timestamp: "2026-12-12 00:00:00".to_string(),
@@ -379,5 +420,68 @@ mod tests {
         assert_eq!(item.rating, 4);
         assert_eq!(item.note.as_deref(), Some("Nice"));
         assert_eq!(item.timestamp, "2026-12-12 00:00:00");
+    }
+
+    #[test]
+    fn flat_d1_song_row_deserializes_and_converts() {
+        let row = serde_json::json!({
+            "id": "7",
+            "title": "Title",
+            "artist": "Artist",
+            "era": "1970s",
+            "genre_tags": r#"["Glam Rock","Pop"]"#,
+            "youtube_id": "yt",
+            "album": "Album",
+            "year": 1975,
+            "cover_url": "https://example.com/c.jpg",
+            "cover_color": "#000000"
+        });
+        let song = Song::from(serde_json::from_value::<D1Song>(row).unwrap());
+        assert_eq!(song.id, "7");
+        assert_eq!(song.title, "Title");
+        assert_eq!(
+            song.genre_tags,
+            vec!["Glam Rock".to_string(), "Pop".to_string()]
+        );
+        assert_eq!(song.year, 1975u16);
+        assert_eq!(song.album, "Album");
+    }
+
+    #[test]
+    fn flat_d1_history_rows_deserialize_and_convert() {
+        let row = |note: serde_json::Value| {
+            serde_json::json!({
+                "rating_id": "r1",
+                "song_id": "7",
+                "title": "Title",
+                "artist": "Artist",
+                "era": "1970s",
+                "genre_tags": r#"["Glam Rock"]"#,
+                "youtube_id": "yt",
+                "album": "Album",
+                "year": 1975,
+                "cover_url": "https://example.com/c.jpg",
+                "cover_color": "#000000",
+                "rating": 4,
+                "note": note,
+                "timestamp": "2026-12-12 00:00:00"
+            })
+        };
+
+        let without_note = HistoryItem::from(
+            serde_json::from_value::<D1HistoryItem>(row(serde_json::Value::Null)).unwrap(),
+        );
+        assert_eq!(without_note.rating_id, "r1");
+        assert_eq!(without_note.song_id, "7");
+        assert_eq!(without_note.genre_tags, vec!["Glam Rock".to_string()]);
+        assert_eq!(without_note.year, 1975u16);
+        assert_eq!(without_note.rating, 4u8);
+        assert_eq!(without_note.note, None);
+        assert_eq!(without_note.timestamp, "2026-12-12 00:00:00");
+
+        let with_note = HistoryItem::from(
+            serde_json::from_value::<D1HistoryItem>(row(serde_json::json!("Nice"))).unwrap(),
+        );
+        assert_eq!(with_note.note.as_deref(), Some("Nice"));
     }
 }

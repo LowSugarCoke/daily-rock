@@ -53,15 +53,7 @@ pub async fn current(
         return Ok(Some(DailySelection {
             song: Song {
                 id: item.song_id,
-                title: item.title,
-                artist: item.artist,
-                era: item.era,
-                genre_tags: item.genre_tags,
-                youtube_id: item.youtube_id,
-                album: item.album,
-                year: item.year,
-                cover_url: item.cover_url,
-                cover_color: item.cover_color,
+                details: item.details,
             },
             rated_today: true,
             rating: Some(item.rating),
