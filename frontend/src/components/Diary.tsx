@@ -1,5 +1,6 @@
 import styles from "./Diary.module.css";
-import { RATING_WORDS } from "@/lib/rating";
+
+const RATINGS = [1, 2, 3, 4, 5];
 
 export function PenCircle({ animate = false }: { animate?: boolean }) {
   return (
@@ -14,7 +15,7 @@ export function PenCircle({ animate = false }: { animate?: boolean }) {
   );
 }
 
-// The five rating words with the chosen one circled in pen. Pass onChange to
+// The numbers 1 to 5 with the chosen one circled in pen. Pass onChange to
 // make it a control; without it, it shows a past rating read-only.
 export function RatingScale({
   value,
@@ -30,15 +31,15 @@ export function RatingScale({
       <p
         className={styles.words}
         role="img"
-        aria-label={`Your rating: ${RATING_WORDS[(value ?? 0) - 1] ?? "none"}`}
+        aria-label={`Your rating: ${value ? `${value} out of 5` : "none"}`}
       >
-        {RATING_WORDS.map((word, index) => (
+        {RATINGS.map((rating) => (
           <span
-            key={word}
-            className={`${styles.word} ${value === index + 1 ? styles.wordOn : ""}`}
+            key={rating}
+            className={`${styles.word} ${value === rating ? styles.wordOn : ""}`}
           >
-            {word}
-            {value === index + 1 && <PenCircle />}
+            {rating}
+            {value === rating && <PenCircle />}
           </span>
         ))}
       </p>
@@ -47,12 +48,11 @@ export function RatingScale({
 
   return (
     <div className={styles.words} role="group" aria-label="Rating">
-      {RATING_WORDS.map((word, index) => {
-        const rating = index + 1;
+      {RATINGS.map((rating) => {
         const isOn = value === rating;
         return (
           <button
-            key={word}
+            key={rating}
             type="button"
             className={`${styles.word} ${styles.wordButton} ${isOn ? styles.wordOn : ""}`}
             onClick={() => onChange(rating)}
@@ -60,7 +60,7 @@ export function RatingScale({
             aria-pressed={isOn}
             disabled={disabled}
           >
-            {word}
+            {rating}
             {isOn && <PenCircle animate />}
           </button>
         );

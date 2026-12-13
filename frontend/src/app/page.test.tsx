@@ -443,7 +443,7 @@ describe("Home Component", () => {
       await screen.findByText("Next song unlocks tomorrow.")
     ).toBeVisible();
     expect(
-      screen.getByRole("img", { name: "Your rating: Classic" })
+      screen.getByRole("img", { name: "Your rating: 5 out of 5" })
     ).toBeVisible();
     expect(screen.getByText("Incredible guitar solo!")).toBeVisible();
     expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
@@ -500,7 +500,7 @@ describe("Home Component", () => {
 
     // The rating shows at once; whether another song waits is still unknown.
     expect(
-      await screen.findByRole("img", { name: "Your rating: Good" })
+      await screen.findByRole("img", { name: "Your rating: 3 out of 5" })
     ).toBeVisible();
     await waitFor(() => expect(selectionCalls).toBe(2));
     expect(screen.getByText("No notes today.")).toBeVisible();
@@ -552,7 +552,7 @@ describe("Home Component", () => {
     // The failed confirmation keeps the rated song on screen, without a guess
     // about tomorrow.
     expect(
-      screen.getByRole("img", { name: "Your rating: Good" })
+      screen.getByRole("img", { name: "Your rating: 3 out of 5" })
     ).toBeVisible();
     expect(
       screen.queryByText("Next song unlocks tomorrow.")
@@ -579,7 +579,7 @@ describe("Home Component", () => {
     expect(screen.getByText("Today's Selection")).toBeInTheDocument();
     expect(screen.getByText("Next song unlocks tomorrow.")).toBeVisible();
     expect(
-      screen.getByRole("img", { name: "Your rating: Great" })
+      screen.getByRole("img", { name: "Your rating: 4 out of 5" })
     ).toBeVisible();
     expect(screen.getByText("Heard it on the way to work")).toBeVisible();
     expect(screen.queryByText("Rate this Song")).not.toBeInTheDocument();
@@ -613,7 +613,9 @@ describe("Home Component", () => {
     render(<Home />);
 
     expect(await screen.findByText("No notes today.")).toBeVisible();
-    expect(screen.getByRole("img", { name: "Your rating: Meh" })).toBeVisible();
+    expect(
+      screen.getByRole("img", { name: "Your rating: 2 out of 5" })
+    ).toBeVisible();
   });
 
   test("the last song of the catalog, once rated, says there is no next song", async () => {
@@ -766,7 +768,7 @@ describe("Home Component", () => {
 
     // Rated at once: the music being listened to must not restart.
     expect(
-      await screen.findByRole("img", { name: "Your rating: Classic" })
+      await screen.findByRole("img", { name: "Your rating: 5 out of 5" })
     ).toBeVisible();
     expect(screen.getByTitle("Johnny B. Goode - Chuck Berry")).toBe(player);
     expect(screen.getByAltText("Berry Is On Top cover")).toBe(cover);

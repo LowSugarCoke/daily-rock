@@ -222,7 +222,7 @@ describe("HistoryPage", () => {
 
     expect(screen.getByText(/no results/i)).toBeInTheDocument();
   });
-  test("shows each row's album, year, cover and rating in words", async () => {
+  test("shows each row's album, year, cover and rating as N / 5", async () => {
     renderPage();
 
     const row = (await screen.findByText("Whole Lotta Love")).closest("li")!;
@@ -230,7 +230,7 @@ describe("HistoryPage", () => {
     expect(
       within(row).getByAltText("Led Zeppelin II cover")
     ).toBeInTheDocument();
-    expect(within(row).getByText("Classic")).toBeInTheDocument();
+    expect(within(row).getByText("5 / 5")).toBeInTheDocument();
     expect(
       within(row).getByText("Hard Rock, Classic Rock")
     ).toBeInTheDocument();

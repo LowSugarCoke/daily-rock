@@ -61,7 +61,7 @@ describe("HistoryEntryPage", () => {
     renderPage();
 
     expect(
-      await screen.findByLabelText("Your rating: Classic")
+      await screen.findByLabelText("Your rating: 5 out of 5")
     ).toBeInTheDocument();
     expect(screen.getByText("That riff never gets old")).toBeInTheDocument();
   });

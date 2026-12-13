@@ -1,20 +1,23 @@
-/* Rating words; the chosen one is circled in pen */
+/* Rating numbers 1-5; the chosen one is circled in pen */
 .words {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 6px;
-  margin: 0 0 26px -12px;
+  gap: 4px 10px;
+  margin: 0 0 26px -16px;
 }
 
 .word {
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0;
   border: none;
   background: none;
-  font-size: 17px;
+  font-size: 24px;
+  line-height: 1;
   color: var(--text-2);
   transition: color 120ms ease;
 }
@@ -40,6 +43,13 @@
   height: calc(100% - 4px);
   overflow: visible;
   pointer-events: none;
+}
+
+/* Around a single digit the circle sits inside the 44px tap box and reads round. */
+.word .penCircle {
+  inset: 4px 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 8px);
 }
 
 .penCircle path {
@@ -138,11 +148,6 @@
 
 @media (max-width: 680px) {
   .words {
-    margin-left: -9px;
-  }
-
-  .word {
-    padding: 0 9px;
-    font-size: 16px;
+    gap: 4px 8px;
   }
 }
